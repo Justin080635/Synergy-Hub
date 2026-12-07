@@ -1,0 +1,1289 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator lookup entry for RBAC privilege checks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII technical team member profile containing role, unit assignment, active status, and onboarding status.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "hod", "unit_head", "member"]
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "memberCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^DCN-[A-Z0-9\\-]+$"
+        },
+        "onboardingComplete": {
+          "type": "boolean"
+        },
+        "onboardingStep": {
+          "type": "number",
+          "description": "Current onboarding screen index (1 to 12) persisted so refreshing resumes at the same screen."
+        },
+        "rulesAcknowledged": {
+          "type": "boolean"
+        },
+        "unitConfirmed": {
+          "type": "boolean",
+          "description": "False for newly onboarded members until confirmed by Admin, HOD, or Unit Head. Legacy profiles default to confirmed."
+        },
+        "tourCompleted": {
+          "type": "boolean",
+          "description": "Whether the member has completed or skipped the first-entry guided app tour."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the member account is active. Defaults to true when omitted on legacy profiles."
+        },
+        "mutedNotificationCategories": {
+          "type": "array",
+          "description": "Bounded list (max 5 items) of muted notification categories."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "role",
+        "unitId",
+        "memberCode",
+        "onboardingComplete",
+        "rulesAcknowledged",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated personally identifiable information (email, phone) accessible only to the owner or an admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "phone", "updatedAt"]
+    },
+    "MemberDetails": {
+      "title": "MemberDetails",
+      "description": "Personal member onboarding and profile details (birthday, student/professional life stage, student info, hobbies, skills). Strictly readable only by the member, their own Unit Head, HOD, and Admin. Schema intentionally omits branch for future extensibility.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "preferredName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "birthdayDay": {
+          "type": "number",
+          "description": "Day of birth (1 to 31, or 0 when unset)."
+        },
+        "birthdayMonth": {
+          "type": "number",
+          "description": "Month of birth (1 to 12, or 0 when unset)."
+        },
+        "birthdayYear": {
+          "type": "number",
+          "description": "Optional birth year (1920 to 2025, or 0 when omitted)."
+        },
+        "memberType": {
+          "type": "string",
+          "enum": ["", "student", "professional"]
+        },
+        "academicDepartment": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "course": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "level": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "hostel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "hobbies": {
+          "type": "array",
+          "description": "Bounded list (max 20 items) of member hobbies."
+        },
+        "skills": {
+          "type": "array",
+          "description": "Bounded list (max 20 items) of member skills."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "unitId",
+        "preferredName",
+        "birthdayDay",
+        "birthdayMonth",
+        "birthdayYear",
+        "memberType",
+        "academicDepartment",
+        "course",
+        "level",
+        "hostel",
+        "hobbies",
+        "skills",
+        "updatedAt"
+      ]
+    },
+    "MemberInvite": {
+      "title": "MemberInvite",
+      "description": "Admin-only member invitation record storing pre-assigned role, unit, and email for onboarding claim.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "hod", "unit_head", "member"]
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "memberUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "claimed", "revoked"]
+        },
+        "invitedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "displayName",
+        "email",
+        "role",
+        "unitId",
+        "memberUid",
+        "status",
+        "invitedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Unit": {
+      "title": "Unit",
+      "description": "One of the four Technical Team Ministry units (Console, Maintenance & Electrical, Audio Editing, Quality Control).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "slug": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 400
+        },
+        "leadUserId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "leadName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "standardSetupMinutesBefore": {
+          "type": "number"
+        },
+        "packingVenueDefault": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "slug",
+        "description",
+        "leadUserId",
+        "leadName",
+        "standardSetupMinutesBefore",
+        "packingVenueDefault",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RosterEntry": {
+      "title": "RosterEntry",
+      "description": "Scheduled service duty, packing assignment, venue, and setup location linked to a member account.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "dutyRole": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "assignedUserId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "assignedUserName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "packingItems": {
+          "type": "array",
+          "description": "Bounded list (max 30 items) of equipment to pack."
+        },
+        "packingTime": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "packingVenue": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "setupLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "setupTime": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "date",
+        "serviceName",
+        "unitId",
+        "dutyRole",
+        "assignedUserId",
+        "assignedUserName",
+        "packingItems",
+        "packingTime",
+        "packingVenue",
+        "setupLocation",
+        "setupTime",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Sop": {
+      "title": "Sop",
+      "description": "Standard Operating Procedure document associated with a unit or the entire department.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["all", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "extractedText": {
+          "type": "string",
+          "maxLength": 40000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "unitId",
+        "summary",
+        "fileUrl",
+        "fileName",
+        "extractedText",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RuleDoc": {
+      "title": "RuleDoc",
+      "description": "Department rules and code of conduct acknowledged by all ministry members.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["department_rule", "code_of_conduct"]
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["all", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "content": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20000
+        },
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "orderIndex": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "category",
+        "content",
+        "orderIndex",
+        "isActive",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Actionable preparation or setup task assigned to a member with a due time and completion state.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "assignedUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dueTime": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "rosterEntryId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "unitId",
+        "assignedUserId",
+        "dueTime",
+        "done",
+        "rosterEntryId",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Kpi": {
+      "title": "Kpi",
+      "description": "Key Performance Indicator with strict leadership (hod) vs unit visibility enforcement and archive status.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "currentValue": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "unitOfMeasure": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ownerLevel": {
+          "type": "string",
+          "enum": ["hod", "unit"]
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["leadership", "unit"]
+        },
+        "period": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "history": {
+          "type": "array",
+          "description": "Bounded list (max 24 items) of { value, date } snapshots for trend sparklines."
+        },
+        "isArchived": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "target",
+        "currentValue",
+        "unitOfMeasure",
+        "ownerLevel",
+        "unitId",
+        "visibility",
+        "period",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServiceSchedule": {
+      "title": "ServiceSchedule",
+      "description": "Admin-editable recurring church service schedule with setup deadline in Africa/Lagos timezone.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "dayOfWeek": {
+          "type": "number",
+          "description": "0 = Sunday through 6 = Saturday"
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "setupDayOfWeek": {
+          "type": "number",
+          "description": "0 = Sunday through 6 = Saturday"
+        },
+        "setupTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "timezone": {
+          "type": "string",
+          "enum": ["Africa/Lagos"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "dayOfWeek",
+        "startTime",
+        "setupDayOfWeek",
+        "setupTime",
+        "timezone",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncConfig": {
+      "title": "SyncConfig",
+      "description": "Admin-adjustable Sync AI assistant settings including the per-user daily message limit.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["default"]
+        },
+        "dailyLimitPerUser": {
+          "type": "number",
+          "description": "Maximum Sync messages allowed per user per Africa/Lagos day (5 to 200, default 30)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "dailyLimitPerUser", "updatedBy", "updatedAt"]
+    },
+    "SyncFeedback": {
+      "title": "SyncFeedback",
+      "description": "Thumbs up or thumbs down rating submitted by a user on a Sync answer.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "userRole": {
+          "type": "string",
+          "enum": ["admin", "hod", "unit_head", "member"]
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "answer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "rating": {
+          "type": "string",
+          "enum": ["up", "down"]
+        },
+        "sourceLabels": {
+          "type": "array",
+          "description": "Bounded list (max 8 items) of source chip labels cited in the rated answer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userRole",
+        "unitId",
+        "question",
+        "answer",
+        "rating",
+        "sourceLabels",
+        "createdAt"
+      ]
+    },
+    "SyncUnanswered": {
+      "title": "SyncUnanswered",
+      "description": "Log of questions Sync could not answer from stored data so Admins and HODs know what information to add.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "userRole": {
+          "type": "string",
+          "enum": ["admin", "hod", "unit_head", "member"]
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userRole",
+        "unitId",
+        "question",
+        "resolved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MinistryContent": {
+      "title": "MinistryContent",
+      "description": "Admin-editable onboarding content including ministry vision, mission, welcome line, and plain-language descriptions for the four technical units.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["default"]
+        },
+        "welcomeMessage": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 600
+        },
+        "visionTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "visionBody": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1500
+        },
+        "missionTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "missionBody": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1500
+        },
+        "unitCopy": {
+          "type": "object",
+          "description": "Map of the four canonical unit slugs to summary and details copy."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "welcomeMessage",
+        "visionTitle",
+        "visionBody",
+        "missionTitle",
+        "missionBody",
+        "unitCopy",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Unit-scoped or department-wide announcement posted by leadership for team dashboards and notifications.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1000
+        },
+        "targetUnits": {
+          "type": "array",
+          "description": "Bounded list (1 to 4 entries) containing 'all' or canonical unit slugs."
+        },
+        "eventDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorRole": {
+          "type": "string",
+          "enum": ["admin", "hod", "unit_head"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "message",
+        "targetUnits",
+        "authorId",
+        "authorName",
+        "authorRole",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderMemberNote": {
+      "title": "LeaderMemberNote",
+      "description": "Strictly private leader-only note about a unit member's serving progress. Never readable by members.",
+      "type": "object",
+      "properties": {
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "memberId",
+        "unitId",
+        "content",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Audience-scoped in-app notification for duties, reminders, announcements, unit confirmations, and KPI updates.",
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["duty_assigned", "duty_reminder", "announcement", "unit_confirmed", "kpi_updated"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "audience": {
+          "type": "string",
+          "enum": ["user", "unit", "all", "leadership"]
+        },
+        "recipientUserId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetUnitId": {
+          "type": "string",
+          "enum": ["", "all", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "linkTab": {
+          "type": "string",
+          "enum": ["dashboard", "admin", "rosters", "library", "units", "kpis", "settings", "team", "account"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "category",
+        "title",
+        "body",
+        "audience",
+        "recipientUserId",
+        "targetUnitId",
+        "createdBy",
+        "createdAt"
+      ]
+    },
+    "MemberVerification": {
+      "title": "MemberVerification",
+      "description": "PII-free public verification card record keyed by memberCode for QR code verification (name, unit, active or pending status only).",
+      "type": "object",
+      "properties": {
+        "memberCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^DCN-[A-Z0-9\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pending"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "memberCode",
+        "uid",
+        "displayName",
+        "unitId",
+        "unitName",
+        "status",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin lookup documents."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII technical team member profile documents."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated PII (email, phone) stored at /users/{userId}/private/info."
+    },
+    "/memberDetails/{userId}": {
+      "schema": { "$ref": "#/entities/MemberDetails" },
+      "description": "Personal member details (birthday, student/professional info, hobbies, skills) readable strictly by owner, own Unit Head, HOD, and Admin."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/MemberInvite" },
+      "description": "Admin-only member invitation records for pre-assigning role and unit."
+    },
+    "/units/{unitId}": {
+      "schema": { "$ref": "#/entities/Unit" },
+      "description": "The four ministry units (console, maintenance-electrical, audio-editing, quality-control)."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceSchedule" },
+      "description": "Admin-editable recurring church service schedules and setup deadlines."
+    },
+    "/rosterEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/RosterEntry" },
+      "description": "Service packing and setup roster assignments linked to member accounts."
+    },
+    "/sops/{sopId}": {
+      "schema": { "$ref": "#/entities/Sop" },
+      "description": "Searchable Standard Operating Procedures scoped by unit or department-wide."
+    },
+    "/rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/RuleDoc" },
+      "description": "Department rules and code of conduct documents."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Individual due tasks assigned to members."
+    },
+    "/kpis/{kpiId}": {
+      "schema": { "$ref": "#/entities/Kpi" },
+      "description": "HOD-level and unit-level KPIs with strict Firestore visibility rules."
+    },
+    "/syncConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SyncConfig" },
+      "description": "Admin-editable Sync AI daily message limit configuration."
+    },
+    "/syncFeedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/SyncFeedback" },
+      "description": "Thumbs up and thumbs down ratings on Sync responses."
+    },
+    "/syncUnanswered/{logId}": {
+      "schema": { "$ref": "#/entities/SyncUnanswered" },
+      "description": "Unanswered questions logged for Admins and HODs to fill knowledge gaps."
+    },
+    "/ministryContent/{docId}": {
+      "schema": { "$ref": "#/entities/MinistryContent" },
+      "description": "Admin-editable onboarding vision, mission, welcome message, and four unit descriptions."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Unit-scoped and department-wide announcements for dashboards and notifications."
+    },
+    "/leaderMemberNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/LeaderMemberNote" },
+      "description": "Private leader-only notes on unit members (strictly hidden from members and other unit heads)."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Audience-scoped in-app notifications for duties, announcements, confirmations, and KPI updates."
+    },
+    "/memberVerifications/{memberCode}": {
+      "schema": { "$ref": "#/entities/MemberVerification" },
+      "description": "PII-free public QR verification record (name, unit, active/pending status) readable only by exact memberCode."
+    }
+  }
+}

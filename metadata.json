@@ -1,0 +1,6 @@
+{
+  "name": "Synergy Hub",
+  "description": "Operations hub for the Technical Team Ministry of Disciples Christian Network — managing roles, units, rosters, SOPs, rules, tasks, and KPIs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

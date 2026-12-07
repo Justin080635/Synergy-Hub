@@ -1,0 +1,1468 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 6: Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUnitSlug(val) {
+      return val in ['console', 'maintenance-electrical', 'audio-editing', 'quality-control'];
+    }
+
+    function isValidRole(val) {
+      return val in ['admin', 'hod', 'unit_head', 'member'];
+    }
+
+    function isAccountActive(data) {
+      return !('isActive' in data) || data.isActive == true;
+    }
+
+    function isUnitConfirmed(data) {
+      return !('unitConfirmed' in data) || data.unitConfirmed == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email == 'uzoobu123@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function hasUserDoc() {
+      return isVerified() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveMemberDoc() {
+      return hasUserDoc() && isAccountActive(currentUserDoc());
+    }
+
+    function isHod() {
+      return isActiveMemberDoc() && currentUserDoc().role == 'hod';
+    }
+
+    function isUnitHead() {
+      return isActiveMemberDoc() && currentUserDoc().role == 'unit_head';
+    }
+
+    function isLeadership() {
+      return isAdmin() || isHod() || isUnitHead();
+    }
+
+    function isConfirmedMemberDoc() {
+      return isActiveMemberDoc() && (isLeadership() || isUnitConfirmed(currentUserDoc()));
+    }
+
+    function isUnitHeadOf(unitId) {
+      return isValidUnitSlug(unitId) && isUnitHead() && currentUserDoc().unitId == unitId;
+    }
+
+    function isInUnit(unitId) {
+      return isValidUnitSlug(unitId) && isActiveMemberDoc() && currentUserDoc().unitId == unitId;
+    }
+
+    function isConfirmedInUnit(unitId) {
+      return isValidUnitSlug(unitId) && isConfirmedMemberDoc() && currentUserDoc().unitId == unitId;
+    }
+
+    // -------------------------------------------------------------------------
+    // Pillar 2: Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.grantedBy is string && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMutedCategories(items) {
+      return items is list
+        && items.size() <= 5
+        && items.hasOnly(['duty_assigned', 'duty_reminder', 'announcement', 'unit_confirmed', 'kpi_updated']);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'photoURL', 'role', 'unitId',
+          'memberCode', 'onboardingComplete', 'rulesAcknowledged',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'role', 'unitId',
+          'memberCode', 'onboardingComplete', 'onboardingStep',
+          'rulesAcknowledged', 'unitConfirmed', 'tourCompleted',
+          'isActive', 'mutedNotificationCategories', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.role is string && isValidRole(data.role)
+        && data.unitId is string && (data.unitId == '' || isValidUnitSlug(data.unitId))
+        && data.memberCode is string && data.memberCode.size() >= 4 && data.memberCode.size() <= 24
+        && data.memberCode.matches('^DCN-[A-Z0-9\\-]+$')
+        && data.onboardingComplete is bool
+        && (!('onboardingStep' in data) || (data.onboardingStep is int && data.onboardingStep >= 1 && data.onboardingStep <= 12))
+        && data.rulesAcknowledged is bool
+        && (!('unitConfirmed' in data) || data.unitConfirmed is bool)
+        && (!('tourCompleted' in data) || data.tourCompleted is bool)
+        && (!('isActive' in data) || data.isActive is bool)
+        && (!('mutedNotificationCategories' in data) || isValidMutedCategories(data.mutedNotificationCategories))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 254
+        && data.phone is string && data.phone.size() <= 32
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberTagList(items) {
+      return items is list
+        && items.size() <= 20
+        && (items.size() == 0 || (items[0] is string && items[0].size() >= 1 && items[0].size() <= 60));
+    }
+
+    function isValidMemberDetails(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'unitId', 'preferredName', 'birthdayDay', 'birthdayMonth',
+          'birthdayYear', 'memberType', 'academicDepartment', 'course',
+          'level', 'hostel', 'hobbies', 'skills', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'unitId', 'preferredName', 'birthdayDay', 'birthdayMonth',
+          'birthdayYear', 'memberType', 'academicDepartment', 'course',
+          'level', 'hostel', 'hobbies', 'skills', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.unitId is string && (data.unitId == '' || isValidUnitSlug(data.unitId))
+        && data.preferredName is string && data.preferredName.size() >= 1 && data.preferredName.size() <= 100
+        && data.birthdayDay is int && data.birthdayDay >= 0 && data.birthdayDay <= 31
+        && data.birthdayMonth is int && data.birthdayMonth >= 0 && data.birthdayMonth <= 12
+        && (
+          (data.birthdayDay == 0 && data.birthdayMonth == 0)
+          || (data.birthdayDay >= 1 && data.birthdayMonth >= 1)
+        )
+        && data.birthdayYear is int
+        && (data.birthdayYear == 0 || (data.birthdayYear >= 1920 && data.birthdayYear <= 2025))
+        && data.memberType is string && data.memberType in ['', 'student', 'professional']
+        && data.academicDepartment is string && data.academicDepartment.size() <= 120
+        && data.course is string && data.course.size() <= 120
+        && data.level is string && data.level.size() <= 40
+        && data.hostel is string && data.hostel.size() <= 120
+        && isValidMemberTagList(data.hobbies)
+        && isValidMemberTagList(data.skills)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'id', 'displayName', 'email', 'role', 'unitId',
+          'memberUid', 'status', 'invitedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'displayName', 'email', 'role', 'unitId',
+          'memberUid', 'status', 'invitedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == inviteId && isValidId(data.id)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.role is string && isValidRole(data.role)
+        && data.unitId is string && (data.unitId == '' || isValidUnitSlug(data.unitId))
+        && data.memberUid is string && isValidId(data.memberUid)
+        && data.status is string && data.status in ['pending', 'claimed', 'revoked']
+        && data.invitedBy is string && isValidId(data.invitedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUnit(data, unitId) {
+      return data.keys().hasAll([
+          'id', 'name', 'slug', 'description', 'leadUserId', 'leadName',
+          'standardSetupMinutesBefore', 'packingVenueDefault', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'slug', 'description', 'leadUserId', 'leadName',
+          'standardSetupMinutesBefore', 'packingVenueDefault', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == unitId && isValidUnitSlug(data.id)
+        && data.slug is string && data.slug == unitId && isValidUnitSlug(data.slug)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 400
+        && data.leadUserId is string && data.leadUserId.size() <= 128
+        && (data.leadUserId == '' || isValidId(data.leadUserId))
+        && data.leadName is string && data.leadName.size() <= 100
+        && data.standardSetupMinutesBefore is number
+        && data.standardSetupMinutesBefore >= 0 && data.standardSetupMinutesBefore <= 480
+        && data.packingVenueDefault is string && data.packingVenueDefault.size() <= 140
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPackingList(items) {
+      return items is list
+        && items.size() <= 30
+        && (items.size() == 0 || (items[0] is string && items[0].size() <= 120));
+    }
+
+    function isValidRosterEntry(data) {
+      return data.keys().hasAll([
+          'date', 'serviceName', 'unitId', 'dutyRole', 'assignedUserId',
+          'assignedUserName', 'packingItems', 'packingTime', 'packingVenue',
+          'setupLocation', 'setupTime', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'serviceName', 'unitId', 'dutyRole', 'assignedUserId',
+          'assignedUserName', 'packingItems', 'packingTime', 'packingVenue',
+          'setupLocation', 'setupTime', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 120
+        && data.unitId is string && isValidUnitSlug(data.unitId)
+        && data.dutyRole is string && data.dutyRole.size() >= 2 && data.dutyRole.size() <= 120
+        && data.assignedUserId is string && data.assignedUserId.size() <= 128
+        && (data.assignedUserId == '' || isValidId(data.assignedUserId))
+        && data.assignedUserName is string && data.assignedUserName.size() >= 1 && data.assignedUserName.size() <= 100
+        && isValidPackingList(data.packingItems)
+        && data.packingTime is string && data.packingTime.size() >= 3 && data.packingTime.size() <= 40
+        && data.packingVenue is string && data.packingVenue.size() >= 2 && data.packingVenue.size() <= 140
+        && data.setupLocation is string && data.setupLocation.size() >= 2 && data.setupLocation.size() <= 140
+        && data.setupTime is string && data.setupTime.size() >= 3 && data.setupTime.size() <= 40
+        && data.notes is string && data.notes.size() <= 500
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSop(data) {
+      return data.keys().hasAll([
+          'title', 'unitId', 'summary', 'fileUrl', 'fileName',
+          'extractedText', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'unitId', 'version', 'summary', 'fileUrl', 'fileName',
+          'storagePath', 'extractedText', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.unitId is string && (data.unitId == 'all' || isValidUnitSlug(data.unitId))
+        && (!('version' in data) || (data.version is string && data.version.size() >= 1 && data.version.size() <= 24))
+        && data.summary is string && data.summary.size() <= 400
+        && data.fileUrl is string && data.fileUrl.size() <= 1000
+        && data.fileName is string && data.fileName.size() <= 200
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300))
+        && data.extractedText is string && data.extractedText.size() <= 40000
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRuleDoc(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'content', 'orderIndex', 'isActive',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'unitId', 'version', 'content', 'fileUrl',
+          'fileName', 'storagePath', 'orderIndex', 'isActive',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.category is string && data.category in ['department_rule', 'code_of_conduct']
+        && (!('unitId' in data) || (data.unitId is string && (data.unitId == 'all' || isValidUnitSlug(data.unitId))))
+        && (!('version' in data) || (data.version is string && data.version.size() >= 1 && data.version.size() <= 24))
+        && data.content is string && data.content.size() >= 4 && data.content.size() <= 20000
+        && (!('fileUrl' in data) || (data.fileUrl is string && data.fileUrl.size() <= 1000))
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200))
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300))
+        && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 10000
+        && data.isActive is bool
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'unitId', 'assignedUserId', 'dueTime',
+          'done', 'rosterEntryId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'unitId', 'assignedUserId', 'dueTime',
+          'done', 'rosterEntryId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 600
+        && data.unitId is string && isValidUnitSlug(data.unitId)
+        && data.assignedUserId is string && isValidId(data.assignedUserId)
+        && data.dueTime is string && data.dueTime.size() >= 3 && data.dueTime.size() <= 40
+        && data.done is bool
+        && data.rosterEntryId is string && data.rosterEntryId.size() <= 128
+        && (data.rosterEntryId == '' || isValidId(data.rosterEntryId))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKpiHistory(items) {
+      return items is list
+        && items.size() <= 24
+        && (
+          items.size() == 0
+          || (
+            items[0] is map
+            && items[0].keys().hasAll(['value', 'date'])
+            && items[0].keys().hasOnly(['value', 'date'])
+            && items[0].value is string && items[0].value.size() <= 80
+            && items[0].date is string && items[0].date.size() == 10
+            && items[0].date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          )
+        );
+    }
+
+    function isValidKpi(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'target', 'currentValue', 'unitOfMeasure',
+          'ownerLevel', 'unitId', 'visibility', 'period', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'target', 'currentValue', 'unitOfMeasure',
+          'ownerLevel', 'ownerName', 'unitId', 'visibility', 'period', 'history', 'isArchived',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 500
+        && data.target is string && data.target.size() >= 1 && data.target.size() <= 80
+        && data.currentValue is string && data.currentValue.size() <= 80
+        && data.unitOfMeasure is string && data.unitOfMeasure.size() <= 40
+        && data.ownerLevel is string && data.ownerLevel in ['hod', 'unit']
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100))
+        && data.visibility is string && data.visibility in ['leadership', 'unit']
+        && data.unitId is string
+        && (
+          (data.ownerLevel == 'hod' && data.visibility == 'leadership' && data.unitId == '')
+          || (data.ownerLevel == 'unit' && data.visibility == 'unit' && isValidUnitSlug(data.unitId))
+        )
+        && data.period is string && data.period.size() >= 2 && data.period.size() <= 40
+        && (!('history' in data) || isValidKpiHistory(data.history))
+        && (!('isArchived' in data) || data.isArchived is bool)
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceSchedule(data, serviceId) {
+      return data.keys().hasAll([
+          'id', 'name', 'dayOfWeek', 'startTime', 'setupDayOfWeek',
+          'setupTime', 'timezone', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'dayOfWeek', 'startTime', 'setupDayOfWeek',
+          'setupTime', 'timezone', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == serviceId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.dayOfWeek is int && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
+        && data.startTime is string && data.startTime.size() == 5
+        && data.startTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.setupDayOfWeek is int && data.setupDayOfWeek >= 0 && data.setupDayOfWeek <= 6
+        && data.setupTime is string && data.setupTime.size() == 5
+        && data.setupTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.timezone is string && data.timezone == 'Africa/Lagos'
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncConfig(data, configId) {
+      return data.keys().hasAll(['id', 'dailyLimitPerUser', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'dailyLimitPerUser', 'updatedBy', 'updatedAt'])
+        && data.id is string && data.id == configId && data.id == 'default'
+        && data.dailyLimitPerUser is int && data.dailyLimitPerUser >= 5 && data.dailyLimitPerUser <= 200
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSourceLabels(items) {
+      return items is list
+        && items.size() <= 8
+        && (items.size() == 0 || (items[0] is string && items[0].size() <= 120));
+    }
+
+    function isValidSyncFeedback(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userRole', 'unitId', 'question',
+          'answer', 'rating', 'sourceLabels', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userName', 'userRole', 'unitId', 'question',
+          'answer', 'rating', 'sourceLabels', 'createdAt'
+        ])
+        && data.userId is string && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100
+        && data.userRole is string && isValidRole(data.userRole)
+        && data.unitId is string && (data.unitId == '' || isValidUnitSlug(data.unitId))
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 500
+        && data.answer is string && data.answer.size() >= 1 && data.answer.size() <= 2000
+        && data.rating is string && data.rating in ['up', 'down']
+        && isValidSourceLabels(data.sourceLabels)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSyncUnanswered(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userRole', 'unitId', 'question',
+          'resolved', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userName', 'userRole', 'unitId', 'question',
+          'resolved', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100
+        && data.userRole is string && isValidRole(data.userRole)
+        && data.unitId is string && (data.unitId == '' || isValidUnitSlug(data.unitId))
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 500
+        && data.resolved is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUnitCopyEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['summary', 'details'])
+        && entry.keys().hasOnly(['summary', 'details'])
+        && entry.summary is string && entry.summary.size() >= 4 && entry.summary.size() <= 300
+        && entry.details is string && entry.details.size() >= 4 && entry.details.size() <= 800;
+    }
+
+    function isValidMinistryContent(data, docId) {
+      return data.keys().hasAll([
+          'id', 'welcomeMessage', 'visionTitle', 'visionBody',
+          'missionTitle', 'missionBody', 'unitCopy', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'welcomeMessage', 'visionTitle', 'visionBody',
+          'missionTitle', 'missionBody', 'unitCopy', 'updatedBy', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId && data.id == 'default'
+        && data.welcomeMessage is string && data.welcomeMessage.size() >= 4 && data.welcomeMessage.size() <= 600
+        && data.visionTitle is string && data.visionTitle.size() >= 2 && data.visionTitle.size() <= 80
+        && data.visionBody is string && data.visionBody.size() >= 4 && data.visionBody.size() <= 1500
+        && data.missionTitle is string && data.missionTitle.size() >= 2 && data.missionTitle.size() <= 80
+        && data.missionBody is string && data.missionBody.size() >= 4 && data.missionBody.size() <= 1500
+        && data.unitCopy is map
+        && data.unitCopy.keys().hasAll(['console', 'maintenance-electrical', 'audio-editing', 'quality-control'])
+        && data.unitCopy.keys().hasOnly(['console', 'maintenance-electrical', 'audio-editing', 'quality-control'])
+        && isValidUnitCopyEntry(data.unitCopy['console'])
+        && isValidUnitCopyEntry(data.unitCopy['maintenance-electrical'])
+        && isValidUnitCopyEntry(data.unitCopy['audio-editing'])
+        && isValidUnitCopyEntry(data.unitCopy['quality-control'])
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncementTargetUnits(items) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 4
+        && items.hasOnly(['all', 'console', 'maintenance-electrical', 'audio-editing', 'quality-control']);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+          'title', 'message', 'targetUnits', 'authorId',
+          'authorName', 'authorRole', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'message', 'targetUnits', 'eventDate', 'authorId',
+          'authorName', 'authorRole', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 1000
+        && isValidAnnouncementTargetUnits(data.targetUnits)
+        && (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 10 && (data.eventDate == '' || data.eventDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorRole is string && data.authorRole in ['admin', 'hod', 'unit_head']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderMemberNote(data) {
+      return data.keys().hasAll([
+          'memberId', 'unitId', 'content', 'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberId', 'unitId', 'content', 'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.memberId is string && isValidId(data.memberId)
+        && data.unitId is string && isValidUnitSlug(data.unitId)
+        && data.content is string && data.content.size() >= 2 && data.content.size() <= 1000
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppNotification(data) {
+      return data.keys().hasAll([
+          'category', 'title', 'body', 'audience',
+          'recipientUserId', 'targetUnitId', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'category', 'title', 'body', 'audience',
+          'recipientUserId', 'targetUnitId', 'linkTab', 'createdBy', 'createdAt'
+        ])
+        && data.category is string && data.category in ['duty_assigned', 'duty_reminder', 'announcement', 'unit_confirmed', 'kpi_updated']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 400
+        && data.audience is string && data.audience in ['user', 'unit', 'all', 'leadership']
+        && data.recipientUserId is string && data.recipientUserId.size() <= 128
+        && (data.recipientUserId == '' || isValidId(data.recipientUserId))
+        && data.targetUnitId is string && (data.targetUnitId == '' || data.targetUnitId == 'all' || isValidUnitSlug(data.targetUnitId))
+        && (!('linkTab' in data) || (data.linkTab is string && data.linkTab in ['dashboard', 'admin', 'rosters', 'library', 'units', 'kpis', 'settings', 'team', 'account']))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemberVerification(data, memberCode) {
+      return data.keys().hasAll([
+          'memberCode', 'uid', 'displayName', 'unitId', 'unitName', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberCode', 'uid', 'displayName', 'unitId', 'unitName', 'status', 'updatedAt'
+        ])
+        && data.memberCode is string && data.memberCode == memberCode
+        && data.memberCode.size() >= 4 && data.memberCode.size() <= 24
+        && data.memberCode.matches('^DCN-[A-Z0-9\\-]+$')
+        && data.uid is string && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.unitId is string && (data.unitId == '' || isValidUnitSlug(data.unitId))
+        && data.unitName is string && data.unitName.size() >= 2 && data.unitName.size() <= 80
+        && data.status is string && data.status in ['active', 'pending']
+        && data.updatedAt is timestamp;
+    }
+
+    // Strict KPI read helper (enforced on both get and list)
+    // HOD-level KPIs are NEVER readable by members.
+    // Unconfirmed members (unitConfirmed == false) CANNOT read unit KPIs until confirmed.
+    function canReadKpi(data) {
+      return (
+        data.ownerLevel == 'hod'
+        && data.visibility == 'leadership'
+        && isLeadership()
+      ) || (
+        data.ownerLevel == 'unit'
+        && data.visibility == 'unit'
+        && (
+          isAdmin()
+          || isHod()
+          || isUnitHeadOf(data.unitId)
+          || (isConfirmedInUnit(data.unitId) && data.isArchived == false)
+        )
+      );
+    }
+
+    function canReadAnnouncement(data) {
+      return isAdmin()
+        || isHod()
+        || (isActiveMemberDoc() && 'all' in data.targetUnits)
+        || (isUnitHead() && currentUserDoc().unitId in data.targetUnits)
+        || (isConfirmedMemberDoc() && currentUserDoc().unitId in data.targetUnits);
+    }
+
+    function canReadNotification(data) {
+      return (data.audience == 'user' && (data.recipientUserId == request.auth.uid || isAdmin()))
+        || (data.audience == 'all' && (isActiveMemberDoc() || isAdmin()))
+        || (data.audience == 'leadership' && isLeadership())
+        || (data.audience == 'unit' && (isAdmin() || isHod() || isInUnit(data.targetUnitId)));
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Trusted Admins Lookup
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isValidId(uid)
+        && isVerified()
+        && isValidAdminRecord(incoming(), uid)
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // 2. Users (Non-PII Directory Profiles + Isolated Private PII Subcollection)
+    // Phase 6: unit_head strictly scoped to their own unit ONLY.
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (
+        isOwner(userId)
+        || isAdmin()
+        || isHod()
+        || (resource != null && isUnitHead() && existing().unitId != '' && existing().unitId == currentUserDoc().unitId)
+        || (resource != null && isConfirmedMemberDoc() && existing().unitId != '' && existing().unitId == currentUserDoc().unitId)
+      );
+
+      allow list: if isVerified() && (
+        ((isAdmin() || isHod()) && isValidRole(resource.data.role))
+        || (isUnitHead() && resource.data.unitId != '' && resource.data.unitId == currentUserDoc().unitId)
+        || (isConfirmedMemberDoc() && resource.data.unitId != '' && resource.data.unitId == currentUserDoc().unitId)
+      );
+
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Standard self-registration: locked strictly to 'member' role, active state, and unconfirmed unit
+          (
+            isOwner(userId)
+            && incoming().role == 'member'
+            && isAccountActive(incoming())
+            && (!('unitConfirmed' in incoming()) || incoming().unitConfirmed == false)
+          )
+          // Bootstrapped or existing admin creating their own admin profile or pre-provisioning a member
+          || (isAdmin() && (isOwner(userId) || incoming().role in ['admin', 'hod', 'unit_head', 'member']))
+        );
+
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Admin full governance update (role, unit, confirmation, active status, profile fields; cannot self-deactivate)
+          (
+            isAdmin()
+            && (userId != request.auth.uid || isAccountActive(incoming()))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'role', 'unitId', 'memberCode',
+              'onboardingComplete', 'onboardingStep', 'rulesAcknowledged',
+              'unitConfirmed', 'tourCompleted', 'isActive',
+              'mutedNotificationCategories', 'updatedAt'
+            ])
+          )
+          // Action 2: HOD assigns/confirms units or promotes/demotes between member & unit_head (never touches admin/hod or isActive)
+          || (
+            isHod()
+            && existing().role in ['member', 'unit_head']
+            && incoming().role in ['member', 'unit_head']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'unitId', 'unitConfirmed', 'updatedAt'])
+          )
+          // Action 3: Unit Head confirms or reassigns a new unconfirmed member in their own unit
+          || (
+            isUnitHead()
+            && existing().role == 'member'
+            && incoming().role == 'member'
+            && existing().unitId == currentUserDoc().unitId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unitId', 'unitConfirmed', 'updatedAt'])
+          )
+          // Action 4: Owner updates basic profile, onboarding progress, notification mute preferences, and tour (NEVER role, isActive, or unitConfirmed)
+          || (
+            isOwner(userId)
+            && isAccountActive(existing())
+            && incoming().role == existing().role
+            && incoming().memberCode == existing().memberCode
+            && (
+              (!('unitConfirmed' in existing()) && !('unitConfirmed' in incoming()))
+              || ('unitConfirmed' in existing() && 'unitConfirmed' in incoming() && incoming().unitConfirmed == existing().unitConfirmed)
+            )
+            && (
+              incoming().unitId == existing().unitId
+              || existing().unitId == ''
+              || existing().onboardingComplete == false
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'unitId', 'onboardingComplete',
+              'onboardingStep', 'rulesAcknowledged', 'tourCompleted',
+              'mutedNotificationCategories', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+
+      // Isolated PII subcollection: ONLY owner or admin
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'info'
+          && isVerified() && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && docId == 'info'
+          && isVerified()
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin());
+        allow update: if isValidId(userId) && isValidId(docId) && docId == 'info'
+          && isVerified()
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt'])
+          && (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // 2a. Personal Member Details (Birthday, Student/Professional, Hostel, Hobbies, Skills)
+    // STRICT PRIVACY:
+    // - Members can ONLY read/write their own document (NEVER teammates, NEVER list).
+    // - Unit Heads can read/list ONLY members belonging to their own unit.
+    // - HOD and Admin can read/list all.
+    match /memberDetails/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (
+        isOwner(userId)
+        || isAdmin()
+        || isHod()
+        || (resource != null && isUnitHeadOf(existing().unitId))
+      );
+
+      allow list: if isVerified() && (
+        ((isAdmin() || isHod()) && resource.data.memberType in ['', 'student', 'professional'])
+        || (isUnitHead() && isValidUnitSlug(resource.data.unitId) && resource.data.unitId == currentUserDoc().unitId)
+      );
+
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidMemberDetails(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && (isActiveMemberDoc() || isAdmin()))
+          || isAdmin()
+        );
+
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidMemberDetails(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(userId)
+            && (isActiveMemberDoc() || isAdmin())
+            && (
+              incoming().unitId == existing().unitId
+              || existing().unitId == ''
+              || (hasUserDoc() && currentUserDoc().onboardingComplete == false)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unitId', 'preferredName', 'birthdayDay', 'birthdayMonth',
+              'birthdayYear', 'memberType', 'academicDepartment', 'course',
+              'level', 'hostel', 'hobbies', 'skills', 'updatedAt'
+            ])
+          )
+          || (
+            (isAdmin() || isHod())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unitId', 'preferredName', 'updatedAt'
+            ])
+          )
+          || (
+            isUnitHead()
+            && existing().unitId == currentUserDoc().unitId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unitId', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isVerified() && isAdmin();
+    }
+
+    // 2b. Admin-Only Member Invites (contains PII email -> strictly Admin only)
+    match /invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isAdmin();
+      allow list: if isAdmin() && resource.data.status in ['pending', 'claimed', 'revoked'];
+      allow create: if isValidId(inviteId)
+        && isVerified()
+        && isValidMemberInvite(incoming(), inviteId)
+        && incoming().invitedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(inviteId)
+        && isVerified()
+        && isValidMemberInvite(incoming(), inviteId)
+        && incoming().id == existing().id
+        && incoming().invitedBy == existing().invitedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'role', 'unitId', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // 3. Ministry Units (Console, Maintenance & Electrical, Audio Editing, Quality Control)
+    match /units/{unitId} {
+      allow get: if isValidId(unitId) && isVerified() && resource != null && isValidUnitSlug(resource.data.slug);
+      allow list: if isVerified() && isValidUnitSlug(resource.data.slug);
+
+      allow create: if isValidId(unitId)
+        && isVerified()
+        && isValidUnit(incoming(), unitId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isHod());
+
+      allow update: if isValidId(unitId)
+        && isVerified()
+        && isValidUnit(incoming(), unitId)
+        && incoming().id == existing().id
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isHod())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'leadUserId', 'leadName',
+              'standardSetupMinutesBefore', 'packingVenueDefault', 'updatedAt'
+            ])
+          )
+          || (
+            isUnitHeadOf(unitId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'description', 'standardSetupMinutesBefore', 'packingVenueDefault', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(unitId) && isAdmin();
+    }
+
+    // 4. Roster Entries (Unconfirmed members strictly blocked; Unit Head strictly own unit)
+    match /rosterEntries/{entryId} {
+      allow get: if isValidId(entryId) && isVerified() && (
+        isAdmin()
+        || isHod()
+        || (isConfirmedMemberDoc() && existing().assignedUserId == request.auth.uid)
+        || isConfirmedInUnit(existing().unitId)
+      );
+
+      allow list: if isVerified() && (
+        (isAdmin() && isValidUnitSlug(resource.data.unitId))
+        || (isHod() && isValidUnitSlug(resource.data.unitId))
+        || (isConfirmedMemberDoc() && resource.data.assignedUserId == request.auth.uid)
+        || isConfirmedInUnit(resource.data.unitId)
+      );
+
+      allow create: if isValidId(entryId)
+        && isVerified()
+        && isValidRosterEntry(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/units/$(incoming().unitId))
+        && (isAdmin() || isHod() || isUnitHeadOf(incoming().unitId));
+
+      allow update: if isValidId(entryId)
+        && isVerified()
+        && isValidRosterEntry(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isHod())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'serviceName', 'unitId', 'dutyRole', 'assignedUserId',
+              'assignedUserName', 'packingItems', 'packingTime', 'packingVenue',
+              'setupLocation', 'setupTime', 'notes', 'updatedAt'
+            ])
+          )
+          || (
+            isUnitHeadOf(existing().unitId)
+            && incoming().unitId == existing().unitId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'serviceName', 'dutyRole', 'assignedUserId',
+              'assignedUserName', 'packingItems', 'packingTime', 'packingVenue',
+              'setupLocation', 'setupTime', 'notes', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(entryId) && isVerified() && (
+        isAdmin() || isHod() || isUnitHeadOf(existing().unitId)
+      );
+    }
+
+    // 5. SOPs (General & unit SOP library readable by active members, including during confirmation wait)
+    match /sops/{sopId} {
+      allow get: if isValidId(sopId) && isVerified() && (
+        isAdmin()
+        || isHod()
+        || (isActiveMemberDoc() && existing().unitId == 'all')
+        || isInUnit(existing().unitId)
+      );
+
+      allow list: if isVerified() && (
+        (isAdmin() && (resource.data.unitId == 'all' || isValidUnitSlug(resource.data.unitId)))
+        || (isHod() && (resource.data.unitId == 'all' || isValidUnitSlug(resource.data.unitId)))
+        || (isActiveMemberDoc() && resource.data.unitId == 'all')
+        || isInUnit(resource.data.unitId)
+      );
+
+      allow create: if isValidId(sopId)
+        && isVerified()
+        && isValidSop(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isHod()
+          || (incoming().unitId != 'all' && isUnitHeadOf(incoming().unitId))
+        );
+
+      allow update: if isValidId(sopId)
+        && isVerified()
+        && isValidSop(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isHod())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'unitId', 'version', 'summary', 'fileUrl', 'fileName',
+              'storagePath', 'extractedText', 'updatedAt'
+            ])
+          )
+          || (
+            existing().unitId != 'all'
+            && isUnitHeadOf(existing().unitId)
+            && incoming().unitId == existing().unitId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'version', 'summary', 'fileUrl', 'fileName',
+              'storagePath', 'extractedText', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(sopId) && isVerified() && (
+        isAdmin() || isHod() || (existing().unitId != 'all' && isUnitHeadOf(existing().unitId))
+      );
+    }
+
+    // 6. Department Rules & Code of Conduct (Admin & HOD write only)
+    match /rules/{ruleId} {
+      allow get: if isValidId(ruleId) && isVerified() && (
+        (isActiveMemberDoc() && existing().isActive == true) || isAdmin() || isHod()
+      );
+
+      allow list: if isVerified() && (
+        (isActiveMemberDoc() && resource.data.isActive == true)
+        || ((isAdmin() || isHod()) && resource.data.isActive in [true, false])
+      );
+
+      allow create: if isValidId(ruleId)
+        && isVerified()
+        && isValidRuleDoc(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isHod());
+
+      allow update: if isValidId(ruleId)
+        && isVerified()
+        && isValidRuleDoc(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isHod())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'unitId', 'version', 'content', 'fileUrl',
+          'fileName', 'storagePath', 'orderIndex', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(ruleId) && isVerified() && (isAdmin() || isHod());
+    }
+
+    // 7. Tasks (Tiered Identity Logic; members read ONLY their own tasks; Unit Head reads own unit)
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && isVerified() && (
+        isAdmin()
+        || isHod()
+        || (isConfirmedMemberDoc() && existing().assignedUserId == request.auth.uid)
+        || isUnitHeadOf(existing().unitId)
+      );
+
+      allow list: if isVerified() && (
+        (isAdmin() && isValidUnitSlug(resource.data.unitId))
+        || (isHod() && isValidUnitSlug(resource.data.unitId))
+        || (isConfirmedMemberDoc() && resource.data.assignedUserId == request.auth.uid)
+        || isUnitHeadOf(resource.data.unitId)
+      );
+
+      allow create: if isValidId(taskId)
+        && isVerified()
+        && isValidTask(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/units/$(incoming().unitId))
+        && (isAdmin() || isHod() || isUnitHeadOf(incoming().unitId));
+
+      allow update: if isValidId(taskId)
+        && isVerified()
+        && isValidTask(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin / HOD / Unit Head full task edit
+          (
+            (isAdmin() || isHod() || (isUnitHeadOf(existing().unitId) && incoming().unitId == existing().unitId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'unitId', 'assignedUserId',
+              'dueTime', 'done', 'rosterEntryId', 'updatedAt'
+            ])
+          )
+          // Tier 2: Active Confirmed Assignee can ONLY toggle done state
+          || (
+            isConfirmedMemberDoc()
+            && existing().assignedUserId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['done', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(taskId) && isVerified() && (
+        isAdmin() || isHod() || isUnitHeadOf(existing().unitId)
+      );
+    }
+
+    // 8. KPIs (Strict HOD vs Unit Visibility, History Tracking & Unconfirmed Member Lockout)
+    match /kpis/{kpiId} {
+      allow get: if isValidId(kpiId) && isVerified() && canReadKpi(existing());
+
+      allow list: if isVerified() && canReadKpi(resource.data);
+
+      allow create: if isValidId(kpiId)
+        && isVerified()
+        && isValidKpi(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isHod()
+          || (
+            incoming().ownerLevel == 'unit'
+            && incoming().visibility == 'unit'
+            && isUnitHeadOf(incoming().unitId)
+          )
+        );
+
+      allow update: if isValidId(kpiId)
+        && isVerified()
+        && isValidKpi(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin & HOD can manage & archive both HOD and unit KPIs
+          (
+            (isAdmin() || isHod())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'target', 'currentValue', 'unitOfMeasure',
+              'ownerLevel', 'ownerName', 'unitId', 'visibility', 'period',
+              'history', 'isArchived', 'updatedAt'
+            ])
+          )
+          // Tier 2: Unit Head can ONLY update & archive unit KPIs belonging to their own unit
+          || (
+            existing().ownerLevel == 'unit'
+            && existing().visibility == 'unit'
+            && incoming().ownerLevel == 'unit'
+            && incoming().visibility == 'unit'
+            && incoming().unitId == existing().unitId
+            && isUnitHeadOf(existing().unitId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'target', 'currentValue', 'unitOfMeasure',
+              'ownerName', 'period', 'history', 'isArchived', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(kpiId) && isVerified() && (
+        isAdmin()
+        || isHod()
+        || (
+          existing().ownerLevel == 'unit'
+          && existing().visibility == 'unit'
+          && isUnitHeadOf(existing().unitId)
+        )
+      );
+    }
+
+    // 9. Service Schedules (Admin/HOD Editable, Africa/Lagos)
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && isVerified() && (
+        (isActiveMemberDoc() && existing().isActive == true) || isAdmin() || isHod()
+      );
+
+      allow list: if isVerified() && (
+        (isActiveMemberDoc() && resource.data.isActive == true)
+        || ((isAdmin() || isHod()) && resource.data.isActive in [true, false])
+      );
+
+      allow create: if isValidId(serviceId)
+        && isVerified()
+        && isValidServiceSchedule(incoming(), serviceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isHod());
+
+      allow update: if isValidId(serviceId)
+        && isVerified()
+        && isValidServiceSchedule(incoming(), serviceId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isHod())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'dayOfWeek', 'startTime', 'setupDayOfWeek',
+          'setupTime', 'timezone', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(serviceId) && isVerified() && isAdmin();
+    }
+
+    // 10. Sync AI Assistant Config (Admin-editable daily message limit)
+    match /syncConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'default' && isVerified() && (
+        isActiveMemberDoc() || isAdmin()
+      );
+      allow list: if false;
+      allow create: if isValidId(configId)
+        && configId == 'default'
+        && isVerified()
+        && isAdmin()
+        && isValidSyncConfig(incoming(), configId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && configId == 'default'
+        && isVerified()
+        && isAdmin()
+        && isValidSyncConfig(incoming(), configId)
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dailyLimitPerUser', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 11. Sync Feedback (Thumbs up / down ratings on Sync answers)
+    match /syncFeedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isVerified() && (
+        isAdmin()
+        || isHod()
+        || (isActiveMemberDoc() && existing().userId == request.auth.uid)
+      );
+      allow list: if isVerified() && (
+        ((isAdmin() || isHod()) && resource.data.rating in ['up', 'down'])
+        || (isActiveMemberDoc() && resource.data.userId == request.auth.uid)
+      );
+      allow create: if isValidId(feedbackId)
+        && isVerified()
+        && (isActiveMemberDoc() || isAdmin())
+        && isValidSyncFeedback(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(feedbackId) && isVerified() && isAdmin();
+    }
+
+    // 12. Sync Unanswered Questions (Logged so Admins/HODs know what info to add)
+    match /syncUnanswered/{logId} {
+      allow get: if isValidId(logId) && isVerified() && (isAdmin() || isHod());
+      allow list: if isVerified() && (isAdmin() || isHod()) && resource.data.resolved in [true, false];
+      allow create: if isValidId(logId)
+        && isVerified()
+        && (isActiveMemberDoc() || isAdmin())
+        && isValidSyncUnanswered(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().resolved == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(logId)
+        && isVerified()
+        && (isAdmin() || isHod())
+        && isValidSyncUnanswered(incoming())
+        && incoming().userId == existing().userId
+        && incoming().question == existing().question
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'updatedAt']);
+      allow delete: if isValidId(logId) && isVerified() && isAdmin();
+    }
+
+    // 13. Ministry Content (Onboarding Vision, Mission, Welcome & Unit Descriptions)
+    match /ministryContent/{docId} {
+      allow get: if isValidId(docId) && docId == 'default' && isVerified();
+      allow list: if false;
+      allow create: if isValidId(docId)
+        && docId == 'default'
+        && isVerified()
+        && (isAdmin() || isHod())
+        && isValidMinistryContent(incoming(), docId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && docId == 'default'
+        && isVerified()
+        && (isAdmin() || isHod())
+        && isValidMinistryContent(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'welcomeMessage', 'visionTitle', 'visionBody',
+          'missionTitle', 'missionBody', 'unitCopy', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 14. Announcements (Unit-scoped for Unit Heads; Multi-unit / All for HOD & Admin)
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isVerified() && canReadAnnouncement(existing());
+
+      allow list: if isVerified() && canReadAnnouncement(resource.data);
+
+      allow create: if isValidId(announcementId)
+        && isVerified()
+        && isValidAnnouncement(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isHod()
+          || (
+            isUnitHead()
+            && incoming().authorRole == 'unit_head'
+            && incoming().targetUnits.size() == 1
+            && incoming().targetUnits[0] == currentUserDoc().unitId
+          )
+        );
+
+      allow update: if isValidId(announcementId)
+        && isVerified()
+        && isValidAnnouncement(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().authorRole == existing().authorRole
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isHod())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'message', 'targetUnits', 'eventDate', 'updatedAt'
+            ])
+          )
+          || (
+            isUnitHead()
+            && existing().targetUnits.size() == 1
+            && existing().targetUnits[0] == currentUserDoc().unitId
+            && incoming().targetUnits == existing().targetUnits
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'message', 'eventDate', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(announcementId) && isVerified() && (
+        isAdmin()
+        || isHod()
+        || (
+          isUnitHead()
+          && existing().targetUnits.size() == 1
+          && existing().targetUnits[0] == currentUserDoc().unitId
+        )
+      );
+    }
+
+    // 15. Private Leader Member Notes (STRICT: NEVER readable/writable by members; Unit Head own unit only)
+    match /leaderMemberNotes/{noteId} {
+      allow get: if isValidId(noteId) && isVerified() && (
+        isAdmin() || isHod() || isUnitHeadOf(existing().unitId)
+      );
+
+      allow list: if isVerified() && (
+        (isAdmin() && isValidUnitSlug(resource.data.unitId))
+        || (isHod() && isValidUnitSlug(resource.data.unitId))
+        || isUnitHeadOf(resource.data.unitId)
+      );
+
+      allow create: if isValidId(noteId)
+        && isVerified()
+        && isValidLeaderMemberNote(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/units/$(incoming().unitId))
+        && (isAdmin() || isHod() || isUnitHeadOf(incoming().unitId));
+
+      allow update: if isValidId(noteId)
+        && isVerified()
+        && isValidLeaderMemberNote(incoming())
+        && incoming().memberId == existing().memberId
+        && incoming().unitId == existing().unitId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isHod()
+          || (isUnitHeadOf(existing().unitId) && existing().authorId == request.auth.uid)
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt']);
+
+      allow delete: if isValidId(noteId) && isVerified() && (
+        isAdmin() || isHod() || isUnitHeadOf(existing().unitId)
+      );
+    }
+
+    // 16. Notifications (Scoped by audience: user, unit, all, leadership)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerified() && canReadNotification(existing());
+
+      allow list: if isVerified() && canReadNotification(resource.data);
+
+      allow create: if isValidId(notificationId)
+        && isVerified()
+        && isValidAppNotification(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || isHod()
+          || (
+            isUnitHead()
+            && incoming().audience in ['user', 'unit']
+            && incoming().targetUnitId == currentUserDoc().unitId
+          )
+        );
+
+      allow update: if false;
+
+      allow delete: if isValidId(notificationId) && isVerified() && (isAdmin() || isHod());
+    }
+
+    // 17. Public QR Member Verification Cards (PII-free: name, unit, active/pending status ONLY)
+    // Public single-document get by exact memberCode; list strictly denied to prevent scraping.
+    match /memberVerifications/{memberCode} {
+      allow get: if isValidId(memberCode) && memberCode.matches('^DCN-[A-Z0-9\\-]+$');
+
+      allow list: if false;
+
+      allow create: if isValidId(memberCode)
+        && isVerified()
+        && isValidMemberVerification(incoming(), memberCode)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isHod()
+          || (isUnitHead() && isValidUnitSlug(incoming().unitId) && incoming().unitId == currentUserDoc().unitId)
+          || (
+            isOwner(incoming().uid)
+            && isActiveMemberDoc()
+            && currentUserDoc().memberCode == memberCode
+            && (
+              (isConfirmedMemberDoc() && incoming().status == 'active')
+              || (!isConfirmedMemberDoc() && incoming().status == 'pending')
+            )
+          )
+        );
+
+      allow update: if isValidId(memberCode)
+        && isVerified()
+        && isValidMemberVerification(incoming(), memberCode)
+        && incoming().memberCode == existing().memberCode
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isHod())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'unitId', 'unitName', 'status', 'updatedAt'
+            ])
+          )
+          || (
+            isUnitHead()
+            && (
+              (isValidUnitSlug(existing().unitId) && existing().unitId == currentUserDoc().unitId)
+              || (isValidUnitSlug(incoming().unitId) && incoming().unitId == currentUserDoc().unitId)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unitId', 'unitName', 'status', 'updatedAt'
+            ])
+          )
+          || (
+            isOwner(existing().uid)
+            && isActiveMemberDoc()
+            && currentUserDoc().memberCode == memberCode
+            && (
+              (isConfirmedMemberDoc() && incoming().status == 'active')
+              || (!isConfirmedMemberDoc() && incoming().status == 'pending')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'unitId', 'unitName', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(memberCode) && isVerified() && isAdmin();
+    }
+  }
+}

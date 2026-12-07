@@ -1,0 +1,124 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default-deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email == 'uzoobu123@gmail.com';
+    }
+
+    function dbPath(col, docId) {
+      return /databases/ai-studio-89cea2ed-5b93-4ea8-a3ba-3bc464ab11b5/documents/$(col)/$(docId);
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerified() && firestore.exists(dbPath('admins', request.auth.uid)));
+    }
+
+    function hasActiveProfile() {
+      return isVerified()
+        && firestore.exists(dbPath('users', request.auth.uid))
+        && (
+          !('isActive' in firestore.get(dbPath('users', request.auth.uid)).data)
+          || firestore.get(dbPath('users', request.auth.uid)).data.isActive == true
+        );
+    }
+
+    function userProfile() {
+      return firestore.get(dbPath('users', request.auth.uid)).data;
+    }
+
+    function isHod() {
+      return hasActiveProfile() && userProfile().role == 'hod';
+    }
+
+    function isUnitHeadOf(unitId) {
+      return hasActiveProfile()
+        && userProfile().role == 'unit_head'
+        && userProfile().unitId == unitId;
+    }
+
+    function isInUnit(unitId) {
+      return hasActiveProfile() && userProfile().unitId == unitId;
+    }
+
+    function isValidUnitSlug(unitId) {
+      return unitId in ['console', 'maintenance-electrical', 'audio-editing', 'quality-control'];
+    }
+
+    function isAllowedDocUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType in [
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'text/csv',
+          'text/plain'
+        ];
+    }
+
+    // 1. Unit & Department SOP Files: /sops/{unitId}/{fileName}
+    match /sops/{unitId}/{fileName} {
+      allow read: if isVerified() && (
+        isAdmin()
+        || isHod()
+        || (unitId == 'all' && hasActiveProfile())
+        || (isValidUnitSlug(unitId) && isInUnit(unitId))
+      );
+
+      allow write: if isVerified()
+        && isAllowedDocUpload()
+        && (unitId == 'all' || isValidUnitSlug(unitId))
+        && (
+          isAdmin()
+          || isHod()
+          || (unitId != 'all' && isUnitHeadOf(unitId))
+        );
+
+      allow delete: if isVerified() && (
+        isAdmin()
+        || isHod()
+        || (unitId != 'all' && isUnitHeadOf(unitId))
+      );
+    }
+
+    // 2. Department Rules & Code of Conduct Files: /rules/{fileName}
+    match /rules/{fileName} {
+      allow read: if hasActiveProfile() || isAdmin();
+      allow write: if isVerified() && isAllowedDocUpload() && (isAdmin() || isHod());
+      allow delete: if isVerified() && (isAdmin() || isHod());
+    }
+
+    // 3. Uploaded Roster Source Files: /rosters/{unitScope}/{fileName}
+    match /rosters/{unitScope}/{fileName} {
+      allow read: if isVerified() && (
+        isAdmin()
+        || isHod()
+        || (isValidUnitSlug(unitScope) && isUnitHeadOf(unitScope))
+      );
+      allow write: if isVerified()
+        && isAllowedDocUpload()
+        && (
+          isAdmin()
+          || isHod()
+          || (isValidUnitSlug(unitScope) && isUnitHeadOf(unitScope))
+        );
+      allow delete: if isVerified() && (isAdmin() || isHod());
+    }
+  }
+}
