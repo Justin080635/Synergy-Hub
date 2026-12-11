@@ -1,15 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
+  Briefcase,
+  Calendar,
   CalendarClock,
-  CheckCircle2,
+  Check,
+  ClipboardList,
+  ClipboardPaste,
   Copy,
+  Disc3,
   Edit3,
+  History,
   Plus,
   Search,
+  Shield,
   Trash2,
   Upload,
-  X,
+  UserPlus,
+  XCircle,
 } from 'lucide-react';
 import {
   BottomSheet,
@@ -19,26 +28,90 @@ import {
   EmptyState,
   UnitBadge,
 } from '../../components/ui';
-import { useAuth, type SaveRosterInput } from '../../context/AuthContext';
-import { canManageRosterForUnit, getUnitName } from '../../domain/permissions';
+import { UnitAvailabilityGrid } from '../../components/operations/UnitAvailabilityGrid';
+import { DutyRoleCatalogSection } from '../../components/roster/DutyRoleCatalogSection';
+import { DutyStatusChip } from '../../components/roster/MemberDutyActionsModal';
+import { RosterInputWorkspace } from '../../components/roster/RosterInputWorkspace';
+import { SmartMemberPicker } from '../../components/roster/SmartMemberPicker';
 import {
-  buildDraftRosterRows,
-  duplicateMostRecentRosterWeek,
-  parsePackingItemsInput,
-  validateRosterDraftRow,
-} from '../../domain/rosterParser';
+  ConsoleLiveFeedbackFeed,
+  DutyTypeBuilderSection,
+  LeaderDutyStatusBoard,
+  RecordingPipelineBoard,
+} from '../../components/duties';
+import { useAuth, type SaveRosterInput } from '../../context/AuthContext';
+import {
+  ROLE_LABELS,
+  canManageRosterForUnit,
+  getUnitName,
+} from '../../domain/permissions';
+import { parsePackingItemsInput } from '../../domain/rosterParser';
+import {
+  ROSTER_EVENT_TYPE_LABELS,
+  buildCopyLastWeekDrafts,
+  detectDoubleBookings,
+  detectUnassignedRoleGaps,
+  resolveDutyRoleForEntry,
+  suggestAvailableBackups,
+} from '../../domain/rosterRoles';
 import { formatTime12Hour, getNextUpcomingService } from '../../domain/schedule';
-import { parseRosterFileWithGemini } from '../../lib/adminApi';
 import type {
-  AssignableUnitId,
-  ParsedRosterDraftRow,
+  DutyRole,
   RosterEntry,
+  RosterEventType,
   UnitSlug,
+  UserProfile,
 } from '../../types/synergy';
-import { FileDropzone } from './FileDropzone';
 
 interface AdminRostersTabProps {
   initialUploadOpen?: boolean;
+}
+
+type RosterSubTab = 'assignments' | 'duty_types' | 'pipeline' | 'availability' | 'catalog' | 'swaps' | 'log';
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  role_created: 'Role created',
+  role_updated: 'Role updated',
+  role_deleted: 'Role deleted',
+  duty_assigned: 'Duty assigned',
+  duty_updated: 'Duty updated',
+  duty_deleted: 'Duty deleted',
+  week_copied: 'Week copied',
+  duty_confirmed: 'Duty confirmed',
+  duty_declined: 'Duty declined',
+  swap_requested: 'Swap requested',
+  swap_approved: 'Swap approved',
+  swap_rejected: 'Swap rejected',
+};
+
+function formatAuditTime(createdAt: unknown): string {
+  if (!createdAt) return 'Just now';
+  if (typeof createdAt === 'string') {
+    const parsed = Date.parse(createdAt);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toLocaleString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+    return createdAt;
+  }
+  if (
+    typeof createdAt === 'object' &&
+    createdAt !== null &&
+    'toDate' in createdAt &&
+    typeof (createdAt as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (createdAt as { toDate: () => Date }).toDate().toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  return 'Recently';
 }
 
 const EMPTY_MANUAL_FORM = (
@@ -50,14 +123,19 @@ const EMPTY_MANUAL_FORM = (
 ): SaveRosterInput => ({
   date: defaultDate,
   serviceName: defaultService,
+  eventType: 'service',
   unitId: defaultUnit,
+  dutyRoleId: '',
   dutyRole: '',
   assignedUserId: '',
   assignedUserName: '',
+  backupUserId: '',
+  backupUserName: '',
+  confirmationStatus: 'pending',
   packingItems: [],
   packingTime: '13:30',
   packingVenue: defaultVenue,
-  setupLocation: '',
+  setupLocation: 'Main Sanctuary',
   setupTime: defaultSetupTime,
   notes: '',
 });
@@ -65,15 +143,21 @@ const EMPTY_MANUAL_FORM = (
 export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabProps) {
   const {
     profile,
-    firebaseUser,
-    isPreviewMode,
     units,
     services,
     directory,
+    memberDetailsByUid,
+    dutyRoles,
+    dutyTypes,
     rosterEntries,
+    recordingPipelines,
+    dutySwaps,
+    rosterAuditLogs,
+    memberAvailability,
     saveRosterEntry,
     saveRosterEntriesBatch,
     deleteRosterEntry,
+    reviewDutySwap,
     notify,
   } = useAuth();
 
@@ -87,15 +171,14 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
     units.find((u) => u.id === defaultUnit)?.packingVenueDefault ??
     'Main Auditorium Tech Store';
 
-  const [showUploader, setShowUploader] = useState(initialUploadOpen);
-  const [parsing, setParsing] = useState(false);
-  const [parseProgress, setParseProgress] = useState(0);
-  const [parseError, setParseError] = useState<string | null>(null);
-  const [parseSuccess, setParseSuccess] = useState<string | null>(null);
-  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
-
-  const [draftRows, setDraftRows] = useState<ParsedRosterDraftRow[]>([]);
-  const [savingBatch, setSavingBatch] = useState(false);
+  const [subTab, setSubTab] = useState<RosterSubTab>('assignments');
+  const [showAddRoster, setShowAddRoster] = useState(initialUploadOpen);
+  const [addRosterInitialTab, setAddRosterInitialTab] = useState<'paste' | 'manual' | 'upload'>(
+    initialUploadOpen ? 'paste' : 'paste',
+  );
+  const [copyingWeek, setCopyingWeek] = useState(false);
+  const [reviewingSwapId, setReviewingSwapId] = useState<string | null>(null);
+  const [assigningBackupKey, setAssigningBackupKey] = useState<string | null>(null);
 
   const [unitFilter, setUnitFilter] = useState<string>(lockedUnit ?? 'all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -119,153 +202,200 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
     [directory],
   );
 
+  const effectiveUnitScope: UnitSlug | 'all' =
+    lockedUnit ?? (unitFilter !== 'all' ? (unitFilter as UnitSlug) : 'all');
+
+  const scopedEntries = useMemo(
+    () =>
+      rosterEntries.filter(
+        (entry) => effectiveUnitScope === 'all' || entry.unitId === effectiveUnitScope,
+      ),
+    [rosterEntries, effectiveUnitScope],
+  );
+
   const visibleEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return rosterEntries.filter((entry) => {
-      if (lockedUnit && entry.unitId !== lockedUnit) return false;
-      if (!lockedUnit && unitFilter !== 'all' && entry.unitId !== unitFilter) return false;
+    return scopedEntries.filter((entry) => {
       if (!q) return true;
       return (
         entry.dutyRole.toLowerCase().includes(q) ||
         entry.assignedUserName.toLowerCase().includes(q) ||
+        (entry.backupUserName ?? '').toLowerCase().includes(q) ||
         entry.serviceName.toLowerCase().includes(q) ||
         entry.date.includes(q)
       );
     });
-  }, [lockedUnit, rosterEntries, searchQuery, unitFilter]);
+  }, [scopedEntries, searchQuery]);
 
-  const draftValidations = useMemo(
-    () => draftRows.map((row) => validateRosterDraftRow(row, lockedUnit)),
-    [draftRows, lockedUnit],
+  const scopedDutyRoles = useMemo(
+    () =>
+      dutyRoles.filter((r) => (lockedUnit ? r.unitId === lockedUnit : true)),
+    [dutyRoles, lockedUnit],
   );
 
-  const invalidDraftCount = draftValidations.filter((v) => !v.isValid).length;
+  const scopedSwaps = useMemo(() => {
+    const list = dutySwaps.filter((s) =>
+      lockedUnit ? s.unitId === lockedUnit : true,
+    );
+    return [...list].sort((a, b) => {
+      if (a.status === 'pending' && b.status !== 'pending') return -1;
+      if (a.status !== 'pending' && b.status === 'pending') return 1;
+      return b.date.localeCompare(a.date);
+    });
+  }, [dutySwaps, lockedUnit]);
+
+  const pendingSwapsCount = useMemo(
+    () => scopedSwaps.filter((s) => s.status === 'pending').length,
+    [scopedSwaps],
+  );
+
+  const scopedAuditLogs = useMemo(
+    () =>
+      rosterAuditLogs.filter((log) =>
+        lockedUnit ? log.unitId === lockedUnit : true,
+      ),
+    [rosterAuditLogs, lockedUnit],
+  );
+
+  const doubleBookings = useMemo(
+    () => detectDoubleBookings(scopedEntries),
+    [scopedEntries],
+  );
+
+  const targetGapDate = useMemo(() => {
+    if (nextService?.serviceDateIso) {
+      const hasOnNext = scopedEntries.some(
+        (e) => e.date === nextService.serviceDateIso,
+      );
+      if (hasOnNext) return nextService.serviceDateIso;
+    }
+    if (scopedEntries.length > 0) {
+      return scopedEntries.reduce(
+        (max, e) => (e.date > max ? e.date : max),
+        scopedEntries[0].date,
+      );
+    }
+    return nextService?.serviceDateIso ?? new Date().toISOString().slice(0, 10);
+  }, [nextService, scopedEntries]);
+
+  const unassignedGaps = useMemo(
+    () =>
+      detectUnassignedRoleGaps({
+        dutyRoles: scopedDutyRoles,
+        entries: scopedEntries,
+        targetDate: targetGapDate,
+        serviceName: nextService?.service.name ?? 'The Experience',
+        unitFilter: effectiveUnitScope,
+      }),
+    [scopedDutyRoles, scopedEntries, targetGapDate, nextService, effectiveUnitScope],
+  );
+
+  const formUnitRoles = useMemo(
+    () =>
+      dutyRoles
+        .filter((r) => r.unitId === (lockedUnit ?? manualForm.unitId))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [dutyRoles, lockedUnit, manualForm.unitId],
+  );
+
+  const selectedFormCatalogRole = useMemo(
+    () =>
+      formUnitRoles.find(
+        (r) =>
+          (manualForm.dutyRoleId && r.id === manualForm.dutyRoleId) ||
+          r.name.toLowerCase() === manualForm.dutyRole.trim().toLowerCase(),
+      ) ?? null,
+    [formUnitRoles, manualForm.dutyRoleId, manualForm.dutyRole],
+  );
 
   if (!profile) return null;
 
-  const handleFileUpload = async (file: File) => {
-    setParsing(true);
-    setParseProgress(10);
-    setParseError(null);
-    setParseSuccess(null);
-    setParseWarnings([]);
-
-    try {
-      const result = await parseRosterFileWithGemini({
-        file,
-        firebaseUser,
-        isPreviewMode,
-        lockedUnitId: lockedUnit ?? undefined,
-        memberNames: activeMembers.map((m) => m.displayName),
-        serviceNames: services.map((s) => s.name),
-        onProgress: setParseProgress,
-      });
-
-      const drafts = buildDraftRosterRows(result.rows, activeMembers, lockedUnit);
-      if (drafts.length === 0) {
-        setParseError(
-          'No roster rows were found in that file. Check the table columns or add duties manually.',
-        );
-        return;
-      }
-
-      setDraftRows(drafts);
-      setParseWarnings(result.warnings);
-      setParseSuccess(
-        `Parsed ${drafts.length} ${drafts.length === 1 ? 'row' : 'rows'} from "${file.name}". Review highlighted cells below before saving.`,
-      );
-    } catch (err) {
-      setParseError(
-        err instanceof Error
-          ? err.message
-          : 'We could not read that roster file. Check the format and try again.',
-      );
-    } finally {
-      setParsing(false);
-    }
-  };
-
-  const handleDuplicateLastWeek = () => {
-    const duplicated = duplicateMostRecentRosterWeek(
-      rosterEntries,
-      activeMembers,
-      lockedUnit,
-    );
-    if (duplicated.length === 0) {
-      notify('error', 'There are no saved duties from a previous week to duplicate yet.');
+  const handleCopyLastWeekAssignments = async () => {
+    const drafts = buildCopyLastWeekDrafts({
+      entries: rosterEntries,
+      unitScope: effectiveUnitScope,
+    });
+    if (drafts.length === 0) {
+      notify('error', 'There are no saved duties from a previous week to copy yet.');
       return;
     }
-    setDraftRows(duplicated);
-    setParseWarnings([]);
-    setParseError(null);
-    setParseSuccess(
-      `Duplicated ${duplicated.length} ${duplicated.length === 1 ? 'duty' : 'duties'} shifted forward by 7 days. Review and tap Save roster.`,
-    );
-    setShowUploader(false);
+    setCopyingWeek(true);
+    try {
+      await saveRosterEntriesBatch(
+        drafts,
+        `Copied ${drafts.length} assignment${drafts.length === 1 ? '' : 's'} forward to ${drafts[0].date}`,
+      );
+    } finally {
+      setCopyingWeek(false);
+    }
   };
 
-  const updateDraftCell = (
-    tempId: string,
-    patch: Partial<ParsedRosterDraftRow>,
+  const handleAssignQuickBackup = async (
+    entry: RosterEntry,
+    backupMember: UserProfile,
   ) => {
-    setDraftRows((prev) =>
-      prev.map((row) => (row.tempId === tempId ? { ...row, ...patch } : row)),
-    );
-  };
-
-  const removeDraftRow = (tempId: string) => {
-    setDraftRows((prev) => prev.filter((row) => row.tempId !== tempId));
-  };
-
-  const handleSaveReviewedRoster = async () => {
-    if (draftRows.length === 0 || invalidDraftCount > 0) {
-      notify(
-        'error',
-        `Fix ${invalidDraftCount} highlighted ${invalidDraftCount === 1 ? 'row' : 'rows'} before saving.`,
-      );
-      return;
-    }
-
-    setSavingBatch(true);
+    setAssigningBackupKey(`${entry.id}-${backupMember.uid}`);
     try {
-      const payload: SaveRosterInput[] = draftRows.map((row) => ({
-        date: row.date,
-        serviceName: row.serviceName,
-        unitId: row.unitId as UnitSlug,
-        dutyRole: row.dutyRole,
-        assignedUserId: row.assignedUserId,
-        assignedUserName: row.assignedUserName,
-        packingItems: row.packingItems,
-        packingTime: row.packingTime,
-        packingVenue: row.packingVenue,
-        setupLocation: row.setupLocation,
-        setupTime: row.setupTime,
-        notes: row.notes,
-      }));
-      const ok = await saveRosterEntriesBatch(payload);
-      if (ok) {
-        setDraftRows([]);
-        setParseSuccess(null);
-        setParseWarnings([]);
-        setShowUploader(false);
-      }
+      await saveRosterEntry({
+        id: entry.id,
+        date: entry.date,
+        serviceName: entry.serviceName,
+        eventType: entry.eventType ?? 'service',
+        unitId: entry.unitId,
+        dutyRoleId: entry.dutyRoleId,
+        dutyRole: entry.dutyRole,
+        assignedUserId: backupMember.uid,
+        assignedUserName: backupMember.displayName,
+        backupUserId:
+          entry.backupUserId === backupMember.uid ? '' : entry.backupUserId,
+        backupUserName:
+          entry.backupUserId === backupMember.uid ? '' : entry.backupUserName,
+        confirmationStatus: 'pending',
+        declineReason: '',
+        packingItems: entry.packingItems,
+        packingTime: entry.packingTime,
+        packingVenue: entry.packingVenue,
+        setupLocation: entry.setupLocation,
+        setupTime: entry.setupTime,
+        notes: entry.notes,
+      });
     } finally {
-      setSavingBatch(false);
+      setAssigningBackupKey(null);
     }
   };
 
-  const openAddSheet = () => {
+  const handleReviewSwap = async (swapId: string, decision: 'approved' | 'rejected') => {
+    setReviewingSwapId(swapId);
+    try {
+      await reviewDutySwap(swapId, decision);
+    } finally {
+      setReviewingSwapId(null);
+    }
+  };
+
+  const openAddSheet = (prefill?: {
+    unitId?: UnitSlug;
+    dutyRole?: DutyRole;
+    date?: string;
+    serviceName?: string;
+  }) => {
+    const unitSlug = lockedUnit ?? prefill?.unitId ?? defaultUnit;
+    const venue =
+      units.find((u) => u.id === unitSlug)?.packingVenueDefault ?? defaultVenue;
     setEditingId(undefined);
-    setManualForm(
-      EMPTY_MANUAL_FORM(
-        nextService?.serviceDateIso ?? new Date().toISOString().slice(0, 10),
-        nextService?.service.name ?? 'The Experience',
-        defaultUnit,
+    setManualForm({
+      ...EMPTY_MANUAL_FORM(
+        prefill?.date ?? nextService?.serviceDateIso ?? new Date().toISOString().slice(0, 10),
+        prefill?.serviceName ?? nextService?.service.name ?? 'The Experience',
+        unitSlug,
         nextService?.service.setupTime ?? '15:00',
-        defaultVenue,
+        venue,
       ),
-    );
+      dutyRoleId: prefill?.dutyRole?.id ?? '',
+      dutyRole: prefill?.dutyRole?.name ?? '',
+    });
     setPackingItemsText('');
+    setSubTab('assignments');
     setSheetOpen(true);
   };
 
@@ -275,10 +405,16 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
       id: entry.id,
       date: entry.date,
       serviceName: entry.serviceName,
+      eventType: entry.eventType ?? 'service',
       unitId: entry.unitId,
+      dutyRoleId: entry.dutyRoleId ?? '',
       dutyRole: entry.dutyRole,
       assignedUserId: entry.assignedUserId,
       assignedUserName: entry.assignedUserName,
+      backupUserId: entry.backupUserId ?? '',
+      backupUserName: entry.backupUserName ?? '',
+      confirmationStatus: entry.confirmationStatus ?? 'pending',
+      declineReason: entry.declineReason ?? '',
       packingItems: entry.packingItems,
       packingTime: entry.packingTime,
       packingVenue: entry.packingVenue,
@@ -296,11 +432,10 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
       !manualForm.date ||
       manualForm.serviceName.trim().length < 2 ||
       manualForm.dutyRole.trim().length < 2 ||
-      !manualForm.assignedUserId ||
       manualForm.packingVenue.trim().length < 2 ||
       manualForm.setupLocation.trim().length < 2
     ) {
-      notify('error', 'Fill in date, service, duty, member, packing venue, and setup location.');
+      notify('error', 'Fill in date, service, duty role, packing venue, and setup location.');
       return;
     }
 
@@ -310,6 +445,10 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
         ...manualForm,
         id: editingId,
         unitId: lockedUnit ?? manualForm.unitId,
+        assignedUserId: manualForm.assignedUserId || '',
+        assignedUserName: manualForm.assignedUserId
+          ? manualForm.assignedUserName
+          : 'Unassigned',
         packingItems: parsePackingItemsInput(packingItemsText),
       });
       if (ok) {
@@ -321,461 +460,449 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
   };
 
   return (
-    <div className="space-y-6">
-      {/* Action Header — One Primary Yellow CTA */}
+    <div className="space-y-6" data-testid="admin-rosters-tab">
+      {/* Action Header + Sub-tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h3 className="text-lg font-extrabold text-[#0A0A0A]">
-            Roster management
+            Roster roles &amp; assignments
           </h3>
           <p className="text-xs text-[#5C5C5C] mt-0.5">
             {lockedUnit
-              ? `Upload or manage duties for ${getUnitName(lockedUnit, units)}.`
-              : 'Upload an Excel or PDF schedule for Gemini to parse, or manage duties manually.'}
+              ? `Manage duty roles, assignments, swaps, and history for ${getUnitName(lockedUnit, units)}.`
+              : 'Assign duty roles with skill matching, backups, swap approvals, and full change logs.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {draftRows.length === 0 && (
+        {subTab === 'assignments' && (
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
               size="sm"
-              onClick={() => setShowUploader((v) => !v)}
-              leftIcon={<Upload className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => {
+                setAddRosterInitialTab('paste');
+                setShowAddRoster((v) => !v);
+              }}
+              leftIcon={<ClipboardPaste className="w-4 h-4" aria-hidden="true" />}
+              data-testid="admin-add-roster-btn"
             >
-              {showUploader ? 'Hide uploader' : 'Upload roster'}
+              {showAddRoster ? 'Hide add roster' : 'Add roster'}
             </Button>
-          )}
-          <Button
-            variant="outlined"
-            size="sm"
-            onClick={openAddSheet}
-            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-          >
-            Add duty
-          </Button>
-          <Button
-            variant="outlined"
-            size="sm"
-            onClick={handleDuplicateLastWeek}
-            leftIcon={<Copy className="w-4 h-4" aria-hidden="true" />}
-          >
-            Duplicate last week
-          </Button>
-        </div>
+            <Button
+              variant="outlined"
+              size="sm"
+              onClick={() => openAddSheet()}
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+              data-testid="admin-add-duty-btn"
+            >
+              Quick duty
+            </Button>
+            <Button
+              variant="outlined"
+              size="sm"
+              loading={copyingWeek}
+              loadingLabel="Copying..."
+              onClick={() => void handleCopyLastWeekAssignments()}
+              leftIcon={<Copy className="w-4 h-4" aria-hidden="true" />}
+              data-testid="copy-last-week-btn"
+            >
+              Copy last week
+            </Button>
+            <Button
+              variant="outlined"
+              size="sm"
+              onClick={() => {
+                setAddRosterInitialTab('upload');
+                setShowAddRoster(true);
+              }}
+              leftIcon={<Upload className="w-4 h-4" aria-hidden="true" />}
+              data-testid="admin-upload-roster-btn"
+            >
+              Upload file
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* Drag & Drop Roster Uploader */}
-      {showUploader && (
-        <Card padding="md" className="space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h4 className="text-sm font-extrabold text-[#0A0A0A]">
-                Upload Excel (.xlsx) or PDF roster
-              </h4>
-              <p className="text-xs text-[#5C5C5C] mt-0.5">
-                Gemini parses dates, services, units, duties, members, packing gear, and setup
-                times into a review table before anything is saved.
-              </p>
-            </div>
+      {/* Segmented Sub-Tabs: Assignments | Duty Types | Pipeline | Availability | Role Catalog | Swaps | Change Log */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {(
+          [
+            {
+              id: 'assignments' as const,
+              label: `Assignments (${scopedEntries.length})`,
+              icon: CalendarClock,
+            },
+            {
+              id: 'duty_types' as const,
+              label: `Duty Types (${dutyTypes.length})`,
+              icon: ClipboardList,
+            },
+            {
+              id: 'pipeline' as const,
+              label: `Pipeline (${recordingPipelines.length})`,
+              icon: Disc3,
+            },
+            {
+              id: 'availability' as const,
+              label: 'Availability',
+              icon: Calendar,
+            },
+            {
+              id: 'catalog' as const,
+              label: `Role Catalog (${scopedDutyRoles.length})`,
+              icon: Briefcase,
+            },
+            {
+              id: 'swaps' as const,
+              label:
+                pendingSwapsCount > 0
+                  ? `Swaps (${pendingSwapsCount} pending)`
+                  : `Swaps (${scopedSwaps.length})`,
+              icon: ArrowLeftRight,
+            },
+            {
+              id: 'log' as const,
+              label: `Change Log (${scopedAuditLogs.length})`,
+              icon: History,
+            },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.id;
+          return (
             <button
+              key={tab.id}
               type="button"
-              onClick={() => setShowUploader(false)}
-              aria-label="Close roster uploader"
-              className="w-9 h-9 rounded-full hover:bg-[#0A0A0A]/5 flex items-center justify-center text-[#5C5C5C]"
+              onClick={() => setSubTab(tab.id)}
+              data-testid={`roster-subtab-${tab.id}`}
+              className={`min-h-[40px] px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                active
+                  ? 'bg-[#0A0A0A] text-[#FFC20E]'
+                  : 'bg-white border border-black/10 text-[#0A0A0A] hover:bg-black/5'
+              }`}
             >
-              <X className="w-4 h-4" aria-hidden="true" />
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{tab.label}</span>
             </button>
-          </div>
+          );
+        })}
+      </div>
 
-          <FileDropzone
-            id="roster-file-upload"
-            label="Drop your roster spreadsheet or PDF here"
-            helperText="Supports .xlsx, .xls, .csv, and .pdf up to 10 MB"
-            accept=".xlsx,.xls,.csv,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
-            busy={parsing}
-            progress={parseProgress}
-            errorMessage={parseError}
-            successMessage={parseSuccess}
-            onSelectFile={handleFileUpload}
-          />
+      {/* SUB-TAB 1a: DUTY TYPES BUILDER & GLOBAL DEADLINES */}
+      {subTab === 'duty_types' && <DutyTypeBuilderSection />}
+
+      {/* SUB-TAB 1a2: RECORDING PIPELINE & LIVE DUTY STATUS */}
+      {subTab === 'pipeline' && (
+        <div className="space-y-6">
+          <LeaderDutyStatusBoard unitFilter={effectiveUnitScope} />
+          <RecordingPipelineBoard />
+          <ConsoleLiveFeedbackFeed />
+        </div>
+      )}
+
+      {/* SUB-TAB 1b: UNIT AVAILABILITY GRID */}
+      {subTab === 'availability' && (
+        <UnitAvailabilityGrid
+          defaultUnitId={
+            lockedUnit ?? (unitFilter !== 'all' ? (unitFilter as UnitSlug) : 'console')
+          }
+          allowUnitSwitch={!lockedUnit}
+        />
+      )}
+
+      {/* SUB-TAB 2: DUTY ROLE CATALOG */}
+      {subTab === 'catalog' && (
+        <DutyRoleCatalogSection
+          lockedUnitId={lockedUnit}
+          onAssignRole={(role) => openAddSheet({ unitId: role.unitId, dutyRole: role })}
+        />
+      )}
+
+      {/* SUB-TAB 3: SWAP REQUESTS */}
+      {subTab === 'swaps' && (
+        <div className="space-y-3" data-testid="admin-swaps-panel">
+          {scopedSwaps.length === 0 ? (
+            <Card padding="md">
+              <EmptyState
+                illustration="calm"
+                title="No swap requests yet"
+                description="When a member requests a duty swap with a qualified teammate, it will appear here for one-tap approval."
+              />
+            </Card>
+          ) : (
+            scopedSwaps.map((swap) => (
+              <Card
+                key={swap.id}
+                padding="md"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                data-testid={`admin-swap-row-${swap.id}`}
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <UnitBadge
+                      unitId={swap.unitId}
+                      label={getUnitName(swap.unitId, units)}
+                      size="sm"
+                    />
+                    <Chip
+                      tone={
+                        swap.status === 'approved'
+                          ? 'success'
+                          : swap.status === 'rejected'
+                            ? 'danger'
+                            : 'yellow'
+                      }
+                    >
+                      {swap.status === 'pending'
+                        ? 'Pending approval'
+                        : swap.status === 'approved'
+                          ? 'Approved'
+                          : 'Declined'}
+                    </Chip>
+                  </div>
+                  <p className="text-sm font-extrabold text-[#0A0A0A]">
+                    {swap.dutyRole}: {swap.requesterUserName} → {swap.targetUserName}
+                  </p>
+                  <p className="text-xs text-[#5C5C5C]">
+                    {swap.serviceName} ·{' '}
+                    <span className="font-mono tabular-nums">{swap.date}</span>
+                    {swap.reason ? ` · "${swap.reason}"` : ''}
+                  </p>
+                  {swap.reviewedByName && (
+                    <p className="text-[11px] font-semibold text-[#5C5C5C]">
+                      Reviewed by {swap.reviewedByName}
+                    </p>
+                  )}
+                </div>
+
+                {swap.status === 'pending' && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={reviewingSwapId === swap.id}
+                      loadingLabel="Approving..."
+                      onClick={() => void handleReviewSwap(swap.id, 'approved')}
+                      leftIcon={<Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                      data-testid={`admin-approve-swap-${swap.id}`}
+                    >
+                      Approve
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outlined"
+                      size="sm"
+                      disabled={reviewingSwapId === swap.id}
+                      onClick={() => void handleReviewSwap(swap.id, 'rejected')}
+                      leftIcon={<XCircle className="w-3.5 h-3.5" aria-hidden="true" />}
+                    >
+                      Decline
+                    </Button>
+                  </div>
+                )}
+              </Card>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* SUB-TAB 4: CHANGE LOG */}
+      {subTab === 'log' && (
+        <Card padding="none" className="overflow-hidden" data-testid="admin-audit-log-panel">
+          {scopedAuditLogs.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                illustration="calm"
+                title="No roster changes logged yet"
+                description="Every role creation, assignment, backup change, decline, and swap decision is logged here automatically."
+              />
+            </div>
+          ) : (
+            <div className="divide-y divide-[#0A0A0A]/[0.06]">
+              {scopedAuditLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <UnitBadge
+                        unitId={log.unitId}
+                        label={getUnitName(log.unitId, units)}
+                        size="sm"
+                      />
+                      <Chip tone="neutral">
+                        {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                      </Chip>
+                    </div>
+                    <p className="text-sm font-bold text-[#0A0A0A]">{log.summary}</p>
+                    <p className="text-xs text-[#5C5C5C]">
+                      By <strong className="text-[#0A0A0A]">{log.actorName}</strong> (
+                      {ROLE_LABELS[log.actorRole]})
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-[#5C5C5C] shrink-0">
+                    {formatAuditTime(log.createdAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       )}
 
-      {/* Review Table Before Saving */}
-      {draftRows.length > 0 && (
-        <Card padding="none" className="overflow-hidden border border-[#FFC20E]/60">
-          <div className="p-5 bg-[#FFF4CC]/45 border-b border-[#0A0A0A]/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h4 className="text-base font-extrabold text-[#0A0A0A]">
-                  Review roster before saving ({draftRows.length})
-                </h4>
-                {invalidDraftCount > 0 ? (
-                  <Chip tone="danger" icon={<AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />}>
-                    {invalidDraftCount} {invalidDraftCount === 1 ? 'row needs' : 'rows need'} fixing
-                  </Chip>
-                ) : (
-                  <Chip tone="success" icon={<CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />}>
-                    All rows ready
-                  </Chip>
-                )}
+      {/* SUB-TAB 1: ASSIGNMENTS */}
+      {subTab === 'assignments' && (
+        <div className="space-y-6">
+          {/* Smart Help Alerts: Double-bookings + Unassigned/Declined Role Gaps */}
+          {(doubleBookings.length > 0 || unassignedGaps.length > 0) && (
+            <Card
+              padding="md"
+              className="space-y-3 bg-[#FFF4CC]/35 border-[#FFC20E]"
+              data-testid="roster-smart-help-card"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-[#0A0A0A]" aria-hidden="true" />
+                  <h4 className="text-sm font-extrabold text-[#0A0A0A]">
+                    Smart Help · Schedule checks
+                  </h4>
+                </div>
+                <span className="text-xs font-semibold text-[#5C5C5C] tabular-nums">
+                  {doubleBookings.length} conflict{doubleBookings.length === 1 ? '' : 's'} ·{' '}
+                  {unassignedGaps.length} open role{unassignedGaps.length === 1 ? '' : 's'}
+                </span>
               </div>
-              <p className="text-xs text-[#5C5C5C]">
-                Fix any highlighted field or unmatched member account below, then save to publish
-                instantly to member dashboards.
-              </p>
-              {parseWarnings.length > 0 && (
-                <p className="text-xs text-[#92400E] font-medium">
-                  Note: {parseWarnings.join(' · ')}
-                </p>
-              )}
-            </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="outlined"
-                size="sm"
-                onClick={() => {
-                  setDraftRows([]);
-                  setParseSuccess(null);
-                  setParseWarnings([]);
-                }}
-              >
-                Discard
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={invalidDraftCount > 0}
-                loading={savingBatch}
-                loadingLabel="Saving..."
-                onClick={handleSaveReviewedRoster}
-              >
-                Save roster
-              </Button>
-            </div>
-          </div>
-
-          {/* Desktop Review Table (No glass on dense tables) */}
-          <div className="hidden lg:block overflow-x-auto bg-white">
-            <table className="w-full text-left border-collapse min-w-[980px]">
-              <thead>
-                <tr className="border-b border-[#0A0A0A]/[0.06] bg-[#FAFAF7] text-[11px] font-bold text-[#5C5C5C]">
-                  <th className="py-3 px-3">Date &amp; Service</th>
-                  <th className="py-3 px-3">Unit</th>
-                  <th className="py-3 px-3">Duty</th>
-                  <th className="py-3 px-3">Member Account</th>
-                  <th className="py-3 px-3">Packing (Items / Time / Venue)</th>
-                  <th className="py-3 px-3">Setup (Time / Location)</th>
-                  <th className="py-3 px-3 text-right">Remove</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#0A0A0A]/[0.06] text-xs">
-                {draftRows.map((row, idx) => {
-                  const val = draftValidations[idx];
-                  const cellErr = (field: string) =>
-                    val.missingFields.includes(field)
-                      ? 'border-[#DC2626] bg-[#FEF2F2]/60'
-                      : 'border-[#0A0A0A]/12 bg-white';
-                  return (
-                    <tr
-                      key={row.tempId}
-                      className={val.isValid ? 'bg-white' : 'bg-[#FFF4CC]/30'}
-                    >
-                      <td className="p-3 align-top space-y-1.5 w-[168px]">
-                        <input
-                          type="date"
-                          aria-label={`Row ${idx + 1} date`}
-                          value={row.date}
-                          onChange={(e) => updateDraftCell(row.tempId, { date: e.target.value })}
-                          className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs font-mono ${cellErr('date')}`}
-                        />
-                        <input
-                          type="text"
-                          aria-label={`Row ${idx + 1} service`}
-                          placeholder="Service name"
-                          value={row.serviceName}
-                          onChange={(e) =>
-                            updateDraftCell(row.tempId, { serviceName: e.target.value })
-                          }
-                          className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs ${cellErr('serviceName')}`}
-                        />
-                      </td>
-
-                      <td className="p-3 align-top w-[160px]">
-                        <select
-                          aria-label={`Row ${idx + 1} unit`}
-                          value={row.unitId}
-                          disabled={Boolean(lockedUnit)}
-                          onChange={(e) =>
-                            updateDraftCell(row.tempId, {
-                              unitId: e.target.value as AssignableUnitId,
-                            })
-                          }
-                          className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs ${cellErr('unitId')}`}
-                        >
-                          <option value="">Select unit...</option>
-                          {units.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.name}
-                            </option>
-                          ))}
-                        </select>
-                        {!row.unitId && row.rawUnitLabel && (
-                          <p className="text-[11px] text-[#DC2626] mt-1">
-                            Unmatched: &ldquo;{row.rawUnitLabel}&rdquo;
-                          </p>
-                        )}
-                      </td>
-
-                      <td className="p-3 align-top w-[160px]">
-                        <input
-                          type="text"
-                          aria-label={`Row ${idx + 1} duty`}
-                          placeholder="Duty / role"
-                          value={row.dutyRole}
-                          onChange={(e) =>
-                            updateDraftCell(row.tempId, { dutyRole: e.target.value })
-                          }
-                          className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs ${cellErr('dutyRole')}`}
-                        />
-                      </td>
-
-                      <td className="p-3 align-top w-[180px]">
-                        <select
-                          aria-label={`Row ${idx + 1} member`}
-                          value={row.assignedUserId}
-                          onChange={(e) => {
-                            const found = activeMembers.find((m) => m.uid === e.target.value);
-                            updateDraftCell(row.tempId, {
-                              assignedUserId: found?.uid ?? '',
-                              assignedUserName: found?.displayName ?? row.rawMemberName,
-                              matchConfidence: found ? 'exact' : 'unmatched',
-                            });
-                          }}
-                          className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs ${cellErr('assignedUserId')}`}
-                        >
-                          <option value="">Match member...</option>
-                          {activeMembers.map((m) => (
-                            <option key={m.uid} value={m.uid}>
-                              {m.displayName} ({getUnitName(m.unitId, units)})
-                            </option>
-                          ))}
-                        </select>
-                        {!row.assignedUserId && (
-                          <p className="text-[11px] text-[#DC2626] mt-1 font-semibold">
-                            {row.rawMemberName
-                              ? `Unmatched: "${row.rawMemberName}"`
-                              : 'Pick a member account'}
-                          </p>
-                        )}
-                      </td>
-
-                      <td className="p-3 align-top space-y-1.5 min-w-[200px]">
-                        <input
-                          type="text"
-                          aria-label={`Row ${idx + 1} packing items`}
-                          placeholder="Items (comma-separated)"
-                          value={row.packingItems.join(', ')}
-                          onChange={(e) =>
-                            updateDraftCell(row.tempId, {
-                              packingItems: parsePackingItemsInput(e.target.value),
-                            })
-                          }
-                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-[#0A0A0A]/12 bg-white text-xs"
-                        />
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input
-                            type="text"
-                            aria-label={`Row ${idx + 1} packing time`}
-                            placeholder="13:30"
-                            value={row.packingTime}
-                            onChange={(e) =>
-                              updateDraftCell(row.tempId, { packingTime: e.target.value })
-                            }
-                            className={`w-full min-h-[36px] px-2 rounded-xl border text-xs font-mono ${cellErr('packingTime')}`}
-                          />
-                          <input
-                            type="text"
-                            aria-label={`Row ${idx + 1} packing venue`}
-                            placeholder="Pickup venue"
-                            value={row.packingVenue}
-                            onChange={(e) =>
-                              updateDraftCell(row.tempId, { packingVenue: e.target.value })
-                            }
-                            className={`w-full min-h-[36px] px-2 rounded-xl border text-xs ${cellErr('packingVenue')}`}
-                          />
-                        </div>
-                      </td>
-
-                      <td className="p-3 align-top space-y-1.5 w-[170px]">
-                        <input
-                          type="text"
-                          aria-label={`Row ${idx + 1} setup time`}
-                          placeholder="15:00"
-                          value={row.setupTime}
-                          onChange={(e) =>
-                            updateDraftCell(row.tempId, { setupTime: e.target.value })
-                          }
-                          className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs font-mono ${cellErr('setupTime')}`}
-                        />
-                        <input
-                          type="text"
-                          aria-label={`Row ${idx + 1} setup location`}
-                          placeholder="Setup location"
-                          value={row.setupLocation}
-                          onChange={(e) =>
-                            updateDraftCell(row.tempId, { setupLocation: e.target.value })
-                          }
-                          className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs ${cellErr('setupLocation')}`}
-                        />
-                      </td>
-
-                      <td className="p-3 align-top text-right">
-                        <button
-                          type="button"
-                          onClick={() => removeDraftRow(row.tempId)}
-                          aria-label={`Remove draft row ${idx + 1}`}
-                          className="min-h-[38px] min-w-[38px] rounded-full hover:bg-[#FEF2F2] text-[#5C5C5C] hover:text-[#DC2626] inline-flex items-center justify-center"
-                        >
-                          <Trash2 className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Collapsed Review Cards */}
-          <div className="lg:hidden divide-y divide-[#0A0A0A]/[0.06] bg-white">
-            {draftRows.map((row, idx) => {
-              const val = draftValidations[idx];
-              const fieldCls = (field: string) =>
-                val.missingFields.includes(field)
-                  ? 'border-[#DC2626] bg-[#FEF2F2]/60'
-                  : 'border-[#0A0A0A]/12 bg-white';
-              return (
+              {doubleBookings.map((warn) => (
                 <div
-                  key={row.tempId}
-                  className={`p-4 space-y-3 ${val.isValid ? 'bg-white' : 'bg-[#FFF4CC]/30'}`}
+                  key={`${warn.userId}-${warn.date}-${warn.serviceName}`}
+                  data-testid="double-booking-warning"
+                  className="rounded-xl bg-[#FEF2F2] border border-[#DC2626]/25 px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#991B1B]"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-[#0A0A0A]">
-                      Row #{idx + 1}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Chip tone={val.isValid ? 'success' : 'danger'}>
-                        {val.isValid ? 'Ready' : 'Needs fix'}
-                      </Chip>
-                      <button
-                        type="button"
-                        onClick={() => removeDraftRow(row.tempId)}
-                        aria-label={`Remove draft row ${idx + 1}`}
-                        className="min-h-[36px] min-w-[36px] rounded-full hover:bg-[#FEF2F2] text-[#5C5C5C] hover:text-[#DC2626] inline-flex items-center justify-center"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <input
-                      type="date"
-                      value={row.date}
-                      onChange={(e) => updateDraftCell(row.tempId, { date: e.target.value })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-mono ${fieldCls('date')}`}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Service"
-                      value={row.serviceName}
-                      onChange={(e) => updateDraftCell(row.tempId, { serviceName: e.target.value })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs ${fieldCls('serviceName')}`}
-                    />
-                    <select
-                      value={row.unitId}
-                      disabled={Boolean(lockedUnit)}
-                      onChange={(e) =>
-                        updateDraftCell(row.tempId, { unitId: e.target.value as AssignableUnitId })
-                      }
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs ${fieldCls('unitId')}`}
-                    >
-                      <option value="">Unit...</option>
-                      {units.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={row.assignedUserId}
-                      onChange={(e) => {
-                        const found = activeMembers.find((m) => m.uid === e.target.value);
-                        updateDraftCell(row.tempId, {
-                          assignedUserId: found?.uid ?? '',
-                          assignedUserName: found?.displayName ?? row.rawMemberName,
-                          matchConfidence: found ? 'exact' : 'unmatched',
-                        });
-                      }}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs ${fieldCls('assignedUserId')}`}
-                    >
-                      <option value="">Match member...</option>
-                      {activeMembers.map((m) => (
-                        <option key={m.uid} value={m.uid}>
-                          {m.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <input
-                    type="text"
-                    placeholder="Duty / role"
-                    value={row.dutyRole}
-                    onChange={(e) => updateDraftCell(row.tempId, { dutyRole: e.target.value })}
-                    className={`w-full min-h-[42px] px-3 rounded-xl border text-xs ${fieldCls('dutyRole')}`}
-                  />
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      placeholder="Pack time (13:30)"
-                      value={row.packingTime}
-                      onChange={(e) => updateDraftCell(row.tempId, { packingTime: e.target.value })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-mono ${fieldCls('packingTime')}`}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Setup time (15:00)"
-                      value={row.setupTime}
-                      onChange={(e) => updateDraftCell(row.tempId, { setupTime: e.target.value })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-mono ${fieldCls('setupTime')}`}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Pickup venue"
-                      value={row.packingVenue}
-                      onChange={(e) => updateDraftCell(row.tempId, { packingVenue: e.target.value })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs ${fieldCls('packingVenue')}`}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Setup location"
-                      value={row.setupLocation}
-                      onChange={(e) =>
-                        updateDraftCell(row.tempId, { setupLocation: e.target.value })
-                      }
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs ${fieldCls('setupLocation')}`}
-                    />
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <span className="font-extrabold">Double-booking warning:</span>{' '}
+                    {warn.userName} is booked for{' '}
+                    <strong>{warn.roles.join(' & ')}</strong> on {warn.date} (
+                    {warn.serviceName}).
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </Card>
+              ))}
+
+              {unassignedGaps.length > 0 && (
+                <div className="space-y-2">
+                  {unassignedGaps.slice(0, 6).map((gap) => {
+                    const entry = gap.entryId
+                      ? scopedEntries.find((e) => e.id === gap.entryId)
+                      : undefined;
+                    const catalogRole = gap.dutyRoleId
+                      ? scopedDutyRoles.find((r) => r.id === gap.dutyRoleId)
+                      : undefined;
+                    const backups =
+                      gap.kind === 'declined_entry' && entry
+                        ? suggestAvailableBackups({
+                            entry,
+                            dutyRole: resolveDutyRoleForEntry(entry, scopedDutyRoles),
+                            members: activeMembers,
+                            memberDetailsByUid,
+                            rosterEntries,
+                            maxResults: 2,
+                          })
+                        : [];
+
+                    return (
+                      <div
+                        key={gap.id}
+                        className="rounded-xl bg-white border border-black/8 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Chip
+                              tone={gap.kind === 'declined_entry' ? 'danger' : 'accent'}
+                            >
+                              {gap.kind === 'declined_entry'
+                                ? 'Declined'
+                                : gap.kind === 'open_entry'
+                                  ? 'Unassigned'
+                                  : `Needs ${gap.shortfall}`}
+                            </Chip>
+                            <span className="font-extrabold text-[#0A0A0A]">
+                              {gap.dutyRoleName}
+                            </span>
+                            <span className="text-[#5C5C5C]">
+                              · {getUnitName(gap.unitId, units)} · {gap.date}
+                            </span>
+                          </div>
+                          {gap.declineReason && (
+                            <p className="text-[11px] text-[#991B1B] mt-1">
+                              Reason: &ldquo;{gap.declineReason}&rdquo;
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {backups.map((b) =>
+                            entry ? (
+                              <Button
+                                key={b.member.uid}
+                                type="button"
+                                variant="outlined"
+                                size="sm"
+                                loading={
+                                  assigningBackupKey === `${entry.id}-${b.member.uid}`
+                                }
+                                loadingLabel="Assigning..."
+                                onClick={() =>
+                                  void handleAssignQuickBackup(entry, b.member)
+                                }
+                                leftIcon={
+                                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                                }
+                              >
+                                Assign {b.member.displayName}
+                              </Button>
+                            ) : null,
+                          )}
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              if (entry) {
+                                openEditSheet(entry);
+                              } else {
+                                openAddSheet({
+                                  unitId: gap.unitId,
+                                  dutyRole: catalogRole,
+                                  date: gap.date,
+                                  serviceName: gap.serviceName,
+                                });
+                              }
+                            }}
+                          >
+                            {entry ? 'Assign' : 'Fill slot'}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          )}
+
+      {/* Unified Add Roster Workspace: Paste (primary) | Manual Calendar | Upload Excel/PDF -> Visual Review */}
+      {showAddRoster && (
+        <RosterInputWorkspace
+          key={addRosterInitialTab}
+          lockedUnitId={lockedUnit}
+          initialTab={addRosterInitialTab}
+          onClose={() => setShowAddRoster(false)}
+          onPublished={() => setShowAddRoster(false)}
+        />
       )}
 
       {/* Search & Filter Bar for Saved Roster */}
@@ -828,7 +955,7 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
             title="No roster duties saved yet"
             description="Upload an Excel or PDF schedule, duplicate last week, or add a duty manually to get started."
             action={
-              <Button variant="primary" size="sm" onClick={openAddSheet}>
+              <Button variant="primary" size="sm" onClick={() => openAddSheet()}>
                 Add first duty
               </Button>
             }
@@ -853,6 +980,7 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
                       profile.unitId,
                       entry.unitId,
                     );
+                    const eventLabel = ROSTER_EVENT_TYPE_LABELS[entry.eventType ?? 'service'];
                     return (
                       <tr key={entry.id} className="hover:bg-[#FAFAF7]/70">
                         <td className="py-3.5 px-5 align-top whitespace-nowrap">
@@ -860,6 +988,9 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
                             {entry.date}
                           </p>
                           <p className="text-xs text-[#5C5C5C] mt-0.5">{entry.serviceName}</p>
+                          <Chip tone="neutral" className="mt-1 text-[10px] py-0.5 px-2">
+                            {eventLabel}
+                          </Chip>
                         </td>
                         <td className="py-3.5 px-4 align-top whitespace-nowrap">
                           <UnitBadge
@@ -869,10 +1000,36 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
                           />
                         </td>
                         <td className="py-3.5 px-4 align-top">
-                          <p className="font-bold text-[#0A0A0A]">{entry.dutyRole}</p>
-                          <p className="text-xs text-[#5C5C5C] mt-0.5">
-                            Who&apos;s packing: <strong className="text-[#0A0A0A]">{entry.assignedUserName}</strong>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-bold text-[#0A0A0A]">{entry.dutyRole}</p>
+                            {entry.assignedUserId ? (
+                              <DutyStatusChip status={entry.confirmationStatus} />
+                            ) : (
+                              <Chip tone="urgent" className="text-[10px] py-0.5 px-2">
+                                Unassigned
+                              </Chip>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#5C5C5C] mt-1">
+                            Assigned:{' '}
+                            <strong className="text-[#0A0A0A]">
+                              {entry.assignedUserName || 'Unassigned'}
+                            </strong>
                           </p>
+                          {entry.backupUserName && (
+                            <p className="text-xs text-[#5C5C5C] mt-0.5 inline-flex items-center gap-1">
+                              <Shield className="w-3 h-3 text-[#0A0A0A]" aria-hidden="true" />
+                              Backup:{' '}
+                              <strong className="text-[#0A0A0A]">
+                                {entry.backupUserName}
+                              </strong>
+                            </p>
+                          )}
+                          {entry.confirmationStatus === 'declined' && entry.declineReason && (
+                            <p className="text-[11px] font-semibold text-[#991B1B] mt-1">
+                              Declined: &ldquo;{entry.declineReason}&rdquo;
+                            </p>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 align-top text-xs text-[#5C5C5C]">
                           <p>
@@ -919,15 +1076,28 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
                   profile.unitId,
                   entry.unitId,
                 );
+                const eventLabel = ROSTER_EVENT_TYPE_LABELS[entry.eventType ?? 'service'];
                 return (
                   <div key={entry.id} className="p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-1 min-w-0">
-                        <UnitBadge
-                          unitId={entry.unitId}
-                          label={getUnitName(entry.unitId, units)}
-                          size="sm"
-                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <UnitBadge
+                            unitId={entry.unitId}
+                            label={getUnitName(entry.unitId, units)}
+                            size="sm"
+                          />
+                          <Chip tone="neutral" className="text-[10px] py-0.5 px-2">
+                            {eventLabel}
+                          </Chip>
+                          {entry.assignedUserId ? (
+                            <DutyStatusChip status={entry.confirmationStatus} />
+                          ) : (
+                            <Chip tone="urgent" className="text-[10px] py-0.5 px-2">
+                              Unassigned
+                            </Chip>
+                          )}
+                        </div>
                         <p className="text-sm font-extrabold text-[#0A0A0A]">
                           {entry.dutyRole}
                         </p>
@@ -959,7 +1129,19 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
                     </div>
                     <div className="text-xs text-[#5C5C5C] space-y-1 bg-[#FAFAF7] rounded-xl p-3">
                       <p>
-                        Who&apos;s packing: <strong className="text-[#0A0A0A]">{entry.assignedUserName}</strong>
+                        Assigned:{' '}
+                        <strong className="text-[#0A0A0A]">
+                          {entry.assignedUserName || 'Unassigned'}
+                        </strong>
+                        {entry.backupUserName ? (
+                          <span>
+                            {' '}
+                            · Backup:{' '}
+                            <strong className="text-[#0A0A0A]">
+                              {entry.backupUserName}
+                            </strong>
+                          </span>
+                        ) : null}
                       </p>
                       <p>
                         Pack {formatTime12Hour(entry.packingTime)} · {entry.packingVenue}
@@ -975,14 +1157,17 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
           </>
         )}
       </Card>
+        </div>
+      )}
 
       {/* Manual Add / Edit Duty Glass BottomSheet */}
       <BottomSheet
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         title={editingId ? 'Edit roster duty' : 'Add roster duty'}
-        subtitle="Saved entries show up right away on the assigned member's dashboard."
+        subtitle="Pick a duty role, smart-match a member, and assign an optional backup."
         icon={<CalendarClock className="w-5 h-5" aria-hidden="true" />}
+        size="lg"
         footer={
           <>
             <Button variant="outlined" size="sm" onClick={() => setSheetOpen(false)}>
@@ -1001,10 +1186,31 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
         }
       >
         <form onSubmit={handleSaveManual} className="space-y-4">
+          {/* Event type selector */}
+          <div className="space-y-1">
+            <span className="block text-xs font-bold text-[#0A0A0A]">Event type</span>
+            <div className="grid grid-cols-3 gap-2">
+              {(['service', 'rehearsal', 'setup'] as RosterEventType[]).map((evt) => (
+                <button
+                  key={evt}
+                  type="button"
+                  onClick={() => setManualForm((p) => ({ ...p, eventType: evt }))}
+                  className={`min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
+                    (manualForm.eventType ?? 'service') === evt
+                      ? 'bg-[#0A0A0A] text-[#FFC20E] border-[#0A0A0A]'
+                      : 'bg-white text-[#0A0A0A] border-[#0A0A0A]/15 hover:bg-[#FAFAF7]'
+                  }`}
+                >
+                  {ROSTER_EVENT_TYPE_LABELS[evt]}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label htmlFor="manual-roster-date" className="block text-xs font-bold text-[#0A0A0A] mb-1">
-                Service date
+                Date
               </label>
               <input
                 id="manual-roster-date"
@@ -1018,7 +1224,7 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
 
             <div>
               <label htmlFor="manual-roster-service" className="block text-xs font-bold text-[#0A0A0A] mb-1">
-                Service
+                Service / Event
               </label>
               <input
                 id="manual-roster-service"
@@ -1051,6 +1257,7 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
                   setManualForm((p) => ({
                     ...p,
                     unitId: nextUnit,
+                    dutyRoleId: '',
                     packingVenue: p.packingVenue || meta?.packingVenueDefault || '',
                   }));
                 }}
@@ -1065,27 +1272,26 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
             </div>
 
             <div>
-              <label htmlFor="manual-roster-member" className="block text-xs font-bold text-[#0A0A0A] mb-1">
-                Who&apos;s packing / serving
+              <label htmlFor="manual-roster-role-catalog" className="block text-xs font-bold text-[#0A0A0A] mb-1">
+                Duty role catalog
               </label>
               <select
-                id="manual-roster-member"
-                required
-                value={manualForm.assignedUserId}
+                id="manual-roster-role-catalog"
+                value={manualForm.dutyRoleId ?? ''}
                 onChange={(e) => {
-                  const found = activeMembers.find((m) => m.uid === e.target.value);
+                  const picked = formUnitRoles.find((r) => r.id === e.target.value);
                   setManualForm((p) => ({
                     ...p,
-                    assignedUserId: found?.uid ?? '',
-                    assignedUserName: found?.displayName ?? '',
+                    dutyRoleId: picked?.id ?? '',
+                    dutyRole: picked ? picked.name : p.dutyRole,
                   }));
                 }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#0A0A0A]/15 bg-white text-sm text-[#0A0A0A]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#0A0A0A]/15 bg-white text-sm font-semibold text-[#0A0A0A]"
               >
-                <option value="">Select member...</option>
-                {activeMembers.map((m) => (
-                  <option key={m.uid} value={m.uid}>
-                    {m.displayName} · {getUnitName(m.unitId, units)}
+                <option value="">Custom duty role...</option>
+                {formUnitRoles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} (Needs {r.peopleNeeded})
                   </option>
                 ))}
               </select>
@@ -1094,18 +1300,87 @@ export function AdminRostersTab({ initialUploadOpen = false }: AdminRostersTabPr
 
           <div>
             <label htmlFor="manual-roster-duty" className="block text-xs font-bold text-[#0A0A0A] mb-1">
-              Duty / role
+              Duty role title
             </label>
             <input
               id="manual-roster-duty"
               type="text"
               required
-              placeholder="e.g. FOH Digital Console Lead"
+              placeholder="e.g. FOH Engineer"
               value={manualForm.dutyRole}
-              onChange={(e) => setManualForm((p) => ({ ...p, dutyRole: e.target.value }))}
+              onChange={(e) =>
+                setManualForm((p) => ({
+                  ...p,
+                  dutyRole: e.target.value,
+                  dutyRoleId:
+                    selectedFormCatalogRole &&
+                    selectedFormCatalogRole.name !== e.target.value
+                      ? ''
+                      : p.dutyRoleId,
+                }))
+              }
               className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#0A0A0A]/15 bg-white text-sm text-[#0A0A0A]"
             />
           </div>
+
+          {/* Smart Primary Member Picker */}
+          <SmartMemberPicker
+            label="Primary assignee"
+            unitId={lockedUnit ?? manualForm.unitId}
+            dutyRoleName={manualForm.dutyRole}
+            requiredSkills={selectedFormCatalogRole?.requiredSkills ?? []}
+            date={manualForm.date}
+            serviceName={manualForm.serviceName}
+            eventType={manualForm.eventType ?? 'service'}
+            selectedUserId={manualForm.assignedUserId}
+            selectedUserName={manualForm.assignedUserName}
+            onSelect={(uid, name) =>
+              setManualForm((p) => ({
+                ...p,
+                assignedUserId: uid,
+                assignedUserName: name,
+                backupUserId: uid && uid === p.backupUserId ? '' : p.backupUserId,
+                backupUserName: uid && uid === p.backupUserId ? '' : p.backupUserName,
+              }))
+            }
+            members={activeMembers}
+            memberDetailsByUid={memberDetailsByUid}
+            rosterEntries={rosterEntries}
+            availabilityRecords={memberAvailability}
+            excludeEntryId={editingId}
+            allowOtherUnits={!lockedUnit}
+            defaultExpanded
+            testId="admin-primary-member-picker"
+          />
+
+          {/* Smart Backup Slot Picker */}
+          <SmartMemberPicker
+            label="Backup slot (optional)"
+            helperText="Suggested first to the unit head if the primary member declines."
+            unitId={lockedUnit ?? manualForm.unitId}
+            dutyRoleName={manualForm.dutyRole}
+            requiredSkills={selectedFormCatalogRole?.requiredSkills ?? []}
+            date={manualForm.date}
+            serviceName={manualForm.serviceName}
+            eventType={manualForm.eventType ?? 'service'}
+            selectedUserId={manualForm.backupUserId ?? ''}
+            selectedUserName={manualForm.backupUserName ?? ''}
+            onSelect={(uid, name) =>
+              setManualForm((p) => ({
+                ...p,
+                backupUserId: uid,
+                backupUserName: name,
+              }))
+            }
+            members={activeMembers}
+            memberDetailsByUid={memberDetailsByUid}
+            rosterEntries={rosterEntries}
+            excludeEntryId={editingId}
+            excludeUserId={manualForm.assignedUserId || undefined}
+            emptyOptionLabel="No backup assigned"
+            allowOtherUnits={!lockedUnit}
+            testId="admin-backup-member-picker"
+          />
 
           <div>
             <label htmlFor="manual-roster-items" className="block text-xs font-bold text-[#0A0A0A] mb-1">

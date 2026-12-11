@@ -5,12 +5,16 @@ import {
   ArrowRight,
   BookOpen,
   Cake,
+  Calendar,
   CalendarClock,
   Check,
+  ChevronRight,
+  ClipboardList,
   Clock,
   Database,
   FileText,
   Package,
+  QrCode,
   Settings,
   UserCheck,
 } from 'lucide-react';
@@ -33,9 +37,30 @@ import {
 } from '../components/ui';
 import { AnnouncementsCarousel } from '../components/AnnouncementsCarousel';
 import { KpiOversightCard } from '../components/KpiOversightCard';
+import { MemberDutyPanel } from '../components/roster/MemberDutyActionsModal';
+import { AttendanceHistoryCard } from '../components/operations/AttendanceHistoryCard';
+import { AvailabilityCalendarModal } from '../components/operations/AvailabilityCalendarModal';
+import { PostServiceReportModal } from '../components/operations/PostServiceReportModal';
+import { QrCheckInModal } from '../components/operations/QrCheckInModal';
+import { ShoutOutsCarousel } from '../components/shoutouts/ShoutOutsCarousel';
+import { PendingVerificationBanner } from '../components/actions/PendingVerificationBanner';
+import {
+  ConsoleLiveFeedbackFeed,
+  MemberDutyChecklistCard,
+  RecordingPipelineBoard,
+} from '../components/duties';
 import { UnitHeadDashboardView } from './UnitHeadDashboardView';
 import { HodDashboardView } from './HodDashboardView';
 import { useAuth } from '../context/AuthContext';
+import {
+  canViewLiveFeedbackFeed,
+  canViewPipeline,
+  resolveDutyTypeForRosterEntry,
+} from '../domain/dutyPipeline';
+import {
+  buildUpcomingCalendarEvents,
+  evaluateTenDayAvailabilityPrompt,
+} from '../domain/operationsBatchA';
 import { UNCONFIRMED_MEMBER_BANNER_TEXT } from '../domain/onboarding';
 import { isBirthdayTodayInLagos } from '../domain/memberDetails';
 import {
@@ -82,9 +107,16 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
     units,
     services,
     rosterEntries,
+    dutyTypes,
+    recordingPipelines,
+    packingTemplates,
+    openPackingSection,
+    setRosterSection,
     tasks,
     unitKpis,
     announcements,
+    memberAvailability,
+    postServiceReports,
     previewNowOverrideMs,
     selectInitialUnit,
     toggleTaskDone,
@@ -98,6 +130,9 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
   const [seeding, setSeeding] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
   const [sparkTaskId, setSparkTaskId] = useState<string | null>(null);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [availabilityModalOpen, setAvailabilityModalOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   // Live 1-second clock tick for countdown cards and urgency indicators
   useEffect(() => {
@@ -155,6 +190,16 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
     profile.unitConfirmed,
   );
   const isBirthdayToday = isBirthdayTodayInLagos(myMemberDetails, nowDate);
+  const upcomingCalendarEvents = buildUpcomingCalendarEvents(services, nowDate, 3);
+  const tenDayAvailabilityPrompt = evaluateTenDayAvailabilityPrompt({
+    userId: profile.uid,
+    upcomingEvents: upcomingCalendarEvents,
+    availabilityRecords: memberAvailability,
+    now: nowDate,
+  });
+  const isAssignedReporter = postServiceReports.some(
+    (r) => r.assignedReporterUserId === profile.uid,
+  );
 
   const handleToggleTask = (taskId: string, currentlyDone: boolean) => {
     if (!currentlyDone && profile.unitId === 'maintenance-electrical') {
@@ -371,6 +416,8 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
               {entry.notes}
             </p>
           )}
+
+          <MemberDutyPanel entry={entry} defaultExpandSop variant="card" />
         </div>
 
         <div className="pt-1">
@@ -387,8 +434,18 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
       </Card>,
     );
 
-    // Slide B: What to Pack Gear Card
-    if (entry.packingItems.length > 0) {
+    // Slide B: What to Pack Gear Card (links directly to Packing Lists under Roster -> Pack)
+    const unitPackTemplate =
+      packingTemplates.find((tpl) => tpl.unitId === entry.unitId) ||
+      packingTemplates[0] ||
+      null;
+
+    if (entry.packingItems.length > 0 || unitPackTemplate) {
+      const displayItems = unitPackTemplate
+        ? unitPackTemplate.items.slice(0, 5).map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.name}`)
+        : entry.packingItems;
+      const totalCount = unitPackTemplate ? unitPackTemplate.items.length : entry.packingItems.length;
+
       dutyAndPackingSlides.push(
         <Card key={`${entry.id}-packing`} interactive padding="md" className="h-full flex flex-col justify-between gap-4">
           <div className="space-y-4">
@@ -396,7 +453,7 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
               <div>
                 <p className="text-xs font-semibold text-[#5C5C5C]">What to pack</p>
                 <h4 className="text-lg font-extrabold text-[#0A0A0A] mt-0.5">
-                  {entry.packingItems.length} gear items ready
+                  {unitPackTemplate ? unitPackTemplate.title : `${totalCount} gear items ready`}
                 </h4>
               </div>
               <span className="w-10 h-10 rounded-full bg-[#FFF4CC] text-[#0A0A0A] flex items-center justify-center shrink-0">
@@ -426,7 +483,7 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
             </dl>
 
             <ul className="space-y-2">
-              {entry.packingItems.map((item, idx) => (
+              {displayItems.map((item, idx) => (
                 <li
                   key={`${entry.id}-pack-${idx}`}
                   className="flex items-center gap-3 text-sm text-[#0A0A0A]"
@@ -442,6 +499,21 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
               ))}
             </ul>
           </div>
+
+          <div className="pt-2 border-t border-[#0A0A0A]/[0.06]">
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              onClick={() => {
+                openPackingSection({ templateId: unitPackTemplate?.id ?? null });
+                onNavigate('rosters');
+              }}
+              rightIcon={<ChevronRight className="w-4 h-4" aria-hidden="true" />}
+            >
+              {unitPackTemplate ? `Open packing list (${totalCount})` : 'Open packing lists'}
+            </Button>
+          </div>
         </Card>,
       );
     }
@@ -453,7 +525,7 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
   ));
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-7 lg:space-y-8">
       {/* 1. Warm Greeting Header with Time-of-Day Emoji, Unit Badge & Avatar */}
       <motion.section
         custom={0}
@@ -482,65 +554,156 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
           </div>
         </div>
 
-        {isAdminOrHod && (
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {rosterEntries.length === 0 && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canSeeUnitRosterAndKpis && (
+            <>
               <Button
                 variant="primary"
                 size="sm"
-                loading={seeding}
-                loadingLabel="Loading data..."
-                onClick={handleSeedPreview}
-                leftIcon={<Database className="w-4 h-4" aria-hidden="true" />}
+                data-testid="member-scan-checkin-btn"
+                onClick={() => setQrModalOpen(true)}
+                leftIcon={<QrCode className="w-4 h-4" aria-hidden="true" />}
               >
-                Load sample data
+                Scan to check in
               </Button>
-            )}
-            <Button
-              variant="outlined"
-              size="sm"
-              onClick={() => onNavigate('settings')}
-              leftIcon={<Settings className="w-4 h-4" aria-hidden="true" />}
-            >
-              Edit schedule
-            </Button>
-          </div>
-        )}
+              <Button
+                variant="outlined"
+                size="sm"
+                data-testid="member-availability-btn"
+                onClick={() => setAvailabilityModalOpen(true)}
+                leftIcon={<Calendar className="w-4 h-4" aria-hidden="true" />}
+              >
+                Availability
+              </Button>
+              {isAssignedReporter && (
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  data-testid="member-assigned-report-btn"
+                  onClick={() => setReportModalOpen(true)}
+                  leftIcon={<ClipboardList className="w-4 h-4" aria-hidden="true" />}
+                >
+                  Submit report
+                </Button>
+              )}
+            </>
+          )}
+
+          {isAdminOrHod && (
+            <>
+              {rosterEntries.length === 0 && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={seeding}
+                  loadingLabel="Loading data..."
+                  onClick={handleSeedPreview}
+                  leftIcon={<Database className="w-4 h-4" aria-hidden="true" />}
+                >
+                  Load sample data
+                </Button>
+              )}
+              <Button
+                variant="outlined"
+                size="sm"
+                onClick={() => onNavigate('settings')}
+                leftIcon={<Settings className="w-4 h-4" aria-hidden="true" />}
+              >
+                Edit schedule
+              </Button>
+            </>
+          )}
+        </div>
       </motion.section>
 
-      {/* Warm Birthday Greeting Card (on the member's birthday in Africa/Lagos) */}
-      {isBirthdayToday && (
-        <motion.section
-          custom={0.5}
-          initial="hidden"
-          animate="visible"
-          variants={FADE_UP}
-          data-testid="member-birthday-banner"
+      {/* Reporter Verification Check-in for Done Action Items */}
+      <PendingVerificationBanner compact />
+
+      {/* Availability Prompt & Birthday Greeting — side-by-side on wide PC when both appear */}
+      {((canSeeUnitRosterAndKpis && tenDayAvailabilityPrompt.showPrompt) || isBirthdayToday) && (
+        <div
+          className={
+            canSeeUnitRosterAndKpis && tenDayAvailabilityPrompt.showPrompt && isBirthdayToday
+              ? 'grid grid-cols-1 xl:grid-cols-2 gap-5 items-stretch'
+              : 'space-y-5'
+          }
         >
-          <div className="relative overflow-hidden rounded-[20px] bg-[#0A0A0A] text-white p-5 sm:p-6 border border-[#FFC20E]/40 shadow-[0_12px_32px_rgba(10,10,10,0.14)]">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full bg-[#FFC20E]/20 blur-2xl"
-            />
-            <div className="relative flex items-start gap-4">
-              <span className="w-12 h-12 rounded-2xl bg-[#FFC20E] text-[#0A0A0A] flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(255,194,14,0.35)]">
-                <Cake className="w-6 h-6" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 space-y-1">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#FFC20E]">
-                  Happy birthday from the Technical Team
-                </p>
-                <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white leading-snug">
-                  Happy Birthday, {firstName}!
-                </h3>
-                <p className="text-sm text-white/80 leading-relaxed max-w-2xl">
-                  We celebrate you today and thank God for your life, heart, and faithful service in
-                  Disciples Christian Network. Wishing you a joyful year ahead.
-                </p>
+          {/* 10-Day Availability Prompt Banner before upcoming rosters are made */}
+          {canSeeUnitRosterAndKpis && tenDayAvailabilityPrompt.showPrompt && (
+            <motion.section
+              custom={0.4}
+              initial="hidden"
+              animate="visible"
+              variants={FADE_UP}
+              data-testid="ten-day-availability-prompt"
+              className="h-full"
+            >
+              <div className="h-full rounded-[18px] bg-[#FFF4CC] border border-[#FFC20E] px-5 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <span className="w-9 h-9 rounded-full bg-[#0A0A0A] text-[#FFC20E] flex items-center justify-center shrink-0 mt-0.5">
+                    <Calendar className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-[#0A0A0A]">
+                      Let your unit know your availability
+                    </p>
+                    <p className="text-xs text-[#5C5C5C] mt-0.5 leading-relaxed">
+                      {tenDayAvailabilityPrompt.unrespondedCount} upcoming{' '}
+                      {tenDayAvailabilityPrompt.unrespondedCount === 1 ? 'event needs' : 'events need'}{' '}
+                      your status within the next 10 days (starting with{' '}
+                      <strong className="text-[#0A0A0A]">{tenDayAvailabilityPrompt.nextEventLabel}</strong>).
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid="ten-day-prompt-cta"
+                  onClick={() => setAvailabilityModalOpen(true)}
+                  className="shrink-0"
+                >
+                  Mark availability
+                </Button>
               </div>
-            </div>
-          </div>
-        </motion.section>
+            </motion.section>
+          )}
+
+          {/* Warm Birthday Greeting Card (on the member's birthday in Africa/Lagos) */}
+          {isBirthdayToday && (
+            <motion.section
+              custom={0.5}
+              initial="hidden"
+              animate="visible"
+              variants={FADE_UP}
+              data-testid="member-birthday-banner"
+              className="h-full"
+            >
+              <div className="h-full relative overflow-hidden rounded-[20px] bg-[#0A0A0A] text-white p-5 sm:p-6 border border-[#FFC20E]/40 shadow-[0_12px_32px_rgba(10,10,10,0.14)] flex items-center">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full bg-[#FFC20E]/20 blur-2xl"
+                />
+                <div className="relative flex items-start gap-4">
+                  <span className="w-12 h-12 rounded-2xl bg-[#FFC20E] text-[#0A0A0A] flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(255,194,14,0.35)]">
+                    <Cake className="w-6 h-6" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#FFC20E]">
+                      Happy birthday from the Technical Team
+                    </p>
+                    <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white leading-snug">
+                      Happy Birthday, {firstName}!
+                    </h3>
+                    <p className="text-sm text-white/80 leading-relaxed max-w-2xl">
+                      We celebrate you today and thank God for your life, heart, and faithful service in
+                      Disciples Christian Network. Wishing you a joyful year ahead.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </motion.section>
+          )}
+        </div>
       )}
 
       {/* Friendly banner while awaiting Unit Head / Admin confirmation */}
@@ -647,7 +810,7 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
           <Carousel
             ariaLabel="Upcoming services and setup times"
             items={heroSlides}
-            slideClassName="w-[88%] sm:w-[76%] md:w-[calc(50%-8px)]"
+            slideClassName="w-[88%] sm:w-[76%] md:w-[calc(50%-8px)] lg:w-[calc(50%-10px)]"
             headerLeft={
               <div>
                 <h3 className="text-base font-extrabold text-[#0A0A0A]">
@@ -696,9 +859,77 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
       )}
 
       {/* Main Two-Column Desktop / Single-Column Mobile Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN (7 cols): Today's Duties & What to Pack Carousel + Checklist */}
-        <div className="lg:col-span-7 space-y-6" data-tour="dashboard-duties">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
+        {/* LEFT COLUMN (7 cols): My Duty Checklists, Today's Duties & Packing Carousel, Checklist */}
+        <div className="lg:col-span-7 space-y-6 lg:space-y-7" data-tour="dashboard-duties">
+          {/* Interactive Duty Type Checklists (Timestamps, QC Listening, Audio Editor, Packing) */}
+          {canSeeUnitRosterAndKpis &&
+            myResponsibilities
+              .filter((entry) => Boolean(resolveDutyTypeForRosterEntry(entry, dutyTypes)))
+              .map((entry) => {
+                const timeLeftMs =
+                  nextService && entry.date === nextService.serviceDateIso
+                    ? nextService.setupInProgress
+                      ? nextService.msUntilService
+                      : nextService.msUntilSetup
+                    : computeDutyTimeLeftMs(entry.date, entry.setupTime, nowDate);
+                const tLabel =
+                  timeLeftMs === null
+                    ? `Setup ${formatTime12Hour(entry.setupTime)}`
+                    : timeLeftMs <= 0
+                      ? 'Due now'
+                      : `${formatCountdown(timeLeftMs)} left`;
+                return (
+                  <motion.section
+                    key={`duty-checklist-${entry.id}`}
+                    custom={1.75}
+                    initial="hidden"
+                    animate="visible"
+                    variants={FADE_UP}
+                  >
+                    <MemberDutyChecklistCard
+                      entry={entry}
+                      timeLeftLabel={tLabel}
+                      onOpenPacking={() => {
+                        openPackingSection({ unitId: entry.unitId, templateId: null });
+                        onNavigate('rosters');
+                      }}
+                      onOpenPipeline={() => {
+                        setRosterSection('pipeline');
+                        onNavigate('rosters');
+                      }}
+                    />
+                  </motion.section>
+                );
+              })}
+
+          {/* Live QC Feedback Feed on Console & QC member dashboards */}
+          {canSeeUnitRosterAndKpis && canViewLiveFeedbackFeed(profile) && (
+            <motion.section custom={1.85} initial="hidden" animate="visible" variants={FADE_UP}>
+              <ConsoleLiveFeedbackFeed
+                compact
+                onOpenFullFeed={() => {
+                  setRosterSection('live_feed');
+                  onNavigate('rosters');
+                }}
+              />
+            </motion.section>
+          )}
+
+          {/* Recording Pipeline summary for Timestamp Takers, Editors & Reviewers */}
+          {canSeeUnitRosterAndKpis &&
+            recordingPipelines.some((p) => canViewPipeline(profile, p)) && (
+              <motion.section custom={1.9} initial="hidden" animate="visible" variants={FADE_UP}>
+                <RecordingPipelineBoard
+                  compact
+                  onOpenFullBoard={() => {
+                    setRosterSection('pipeline');
+                    onNavigate('rosters');
+                  }}
+                />
+              </motion.section>
+            )}
+
           {/* 3 & 4. Today's Duties & Packing Carousel */}
           <motion.section custom={2} initial="hidden" animate="visible" variants={FADE_UP}>
             {!canSeeUnitRosterAndKpis ? (
@@ -887,7 +1118,7 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
         </div>
 
         {/* RIGHT COLUMN (5 cols): Unit KPIs Carousel + Quick Links */}
-        <div className="lg:col-span-5 space-y-6">
+        <div className="lg:col-span-5 space-y-6 lg:space-y-7">
           {/* 6. My Unit KPIs Carousel (STRICT: Unit-level ONLY, never HOD-level or unconfirmed) */}
           <motion.section custom={4} initial="hidden" animate="visible" variants={FADE_UP}>
             {!canSeeUnitRosterAndKpis ? (
@@ -1001,8 +1232,42 @@ export function DashboardView({ onNavigate, onOpenSync }: DashboardViewProps) {
               </div>
             </Card>
           </motion.section>
+          {/* 8. Personal Attendance History (Own records ONLY) */}
+          {canSeeUnitRosterAndKpis && (
+            <motion.section custom={6} initial="hidden" animate="visible" variants={FADE_UP}>
+              <AttendanceHistoryCard
+                scope="self"
+                onOpenCheckIn={() => setQrModalOpen(true)}
+              />
+            </motion.section>
+          )}
         </div>
       </div>
+
+      {/* Team Shout-Outs Carousel */}
+      {canSeeUnitRosterAndKpis && (
+        <motion.section custom={6.5} initial="hidden" animate="visible" variants={FADE_UP}>
+          <ShoutOutsCarousel mode="carousel" />
+        </motion.section>
+      )}
+
+      {/* Feature Batch A Modals (Mounted at view root) */}
+      <QrCheckInModal
+        open={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        mode="member"
+      />
+      <AvailabilityCalendarModal
+        open={availabilityModalOpen}
+        onClose={() => setAvailabilityModalOpen(false)}
+      />
+      {isAssignedReporter && profile.unitId && (
+        <PostServiceReportModal
+          open={reportModalOpen}
+          onClose={() => setReportModalOpen(false)}
+          defaultUnitId={profile.unitId as UnitSlug}
+        />
+      )}
     </div>
   );
 }

@@ -380,8 +380,8 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
   return (
     <div className="bg-[#FAFAF7] text-[#0A0A0A]">
       {/* SECTION 1: FOUR UNIT CARDS CAROUSEL */}
-      <section id="units" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-10">
-        <div className="max-w-6xl mx-auto space-y-8">
+      <section id="units" className="py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 xl:px-12">
+        <div className="max-w-[1280px] mx-auto space-y-10">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <motion.div
               initial={{ opacity: 0, y: 14 }}
@@ -393,12 +393,12 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
               <p className="text-xs font-extrabold uppercase tracking-[0.14em] text-[#5C5C5C]">
                 Four ministry units
               </p>
-              <h2 className="text-[28px] sm:text-[36px] font-extrabold tracking-tight text-[#0A0A0A] leading-[1.12]">
+              <h2 className="text-[28px] sm:text-[36px] lg:text-[40px] font-extrabold tracking-tight text-[#0A0A0A] leading-[1.12]">
                 Every unit, tailored to how you serve.
               </h2>
             </motion.div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex lg:hidden items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => scrollUnits(-1)}
@@ -418,10 +418,10 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
             </div>
           </div>
 
-          {/* Responsive snap carousel on mobile, balanced 4-column grid on xl */}
+          {/* Responsive snap carousel on mobile, 2x2 grid on laptop, balanced 4-column grid on desktop */}
           <div
             ref={carouselRef}
-            className="carousel-track flex xl:grid xl:grid-cols-4 gap-4 overflow-x-auto pb-2 -mx-4 px-4 sm:mx-0 sm:px-0"
+            className="carousel-track flex lg:grid lg:grid-cols-2 xl:grid-cols-4 gap-5 overflow-x-auto lg:overflow-visible pb-2 -mx-4 px-4 sm:mx-0 sm:px-0"
             data-testid="landing-units-carousel"
           >
             {DEFAULT_UNITS.map((unit, idx) => {
@@ -444,7 +444,7 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
                   transition={{ duration: 0.42, delay: idx * 0.06, ease: REVEAL_EASE }}
                   onMouseEnter={() => setHoveredUnit(unit.id)}
                   onMouseLeave={() => setHoveredUnit(null)}
-                  className={`snap-start shrink-0 w-[285px] sm:w-[300px] xl:w-auto rounded-[20px] p-5 flex flex-col justify-between gap-5 transition-transform duration-300 hover:-translate-y-1 ${
+                  className={`snap-start shrink-0 w-[285px] sm:w-[300px] lg:w-auto rounded-[20px] p-5 lg:p-6 flex flex-col justify-between gap-5 transition-transform duration-300 hover:-translate-y-1 ${
                     isDark
                       ? 'bg-[#0A0A0A] text-white border border-white/10 shadow-[0_14px_34px_rgba(10,10,10,0.18)]'
                       : 'bg-white text-[#0A0A0A] border border-[#0A0A0A]/[0.08] shadow-[0_10px_28px_rgba(10,10,10,0.06)]'
@@ -513,8 +513,8 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
       </section>
 
       {/* SECTION 2: WHAT YOU GET (5 CARDS BENTO) */}
-      <section id="features" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-10 bg-white">
-        <div className="max-w-6xl mx-auto space-y-10">
+      <section id="features" className="py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 xl:px-12 bg-white">
+        <div className="max-w-[1280px] mx-auto space-y-10 lg:space-y-12">
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -525,12 +525,12 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
             <p className="text-xs font-extrabold uppercase tracking-[0.14em] text-[#5C5C5C]">
               What you get
             </p>
-            <h2 className="text-[28px] sm:text-[36px] font-extrabold tracking-tight text-[#0A0A0A] leading-[1.12]">
+            <h2 className="text-[28px] sm:text-[36px] lg:text-[40px] font-extrabold tracking-tight text-[#0A0A0A] leading-[1.12]">
               Everything a technical volunteer needs before doors open.
             </h2>
           </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-6 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-6 gap-5 lg:gap-6">
             {/* Card 1: Know your duties (span 3) */}
             <motion.div
               initial={{ opacity: 0, y: 16 }}
@@ -630,8 +630,8 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
       </section>
 
       {/* SECTION 3: HOW IT WORKS (3 STEPS) */}
-      <section id="how-it-works" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-10 bg-[#FAFAF7]">
-        <div className="max-w-6xl mx-auto space-y-10">
+      <section id="how-it-works" className="py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 xl:px-12 bg-[#FAFAF7]">
+        <div className="max-w-[1280px] mx-auto space-y-10 lg:space-y-12">
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -642,12 +642,12 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
             <p className="text-xs font-extrabold uppercase tracking-[0.14em] text-[#5C5C5C]">
               How it works
             </p>
-            <h2 className="text-[28px] sm:text-[36px] font-extrabold tracking-tight text-[#0A0A0A] leading-[1.12]">
+            <h2 className="text-[28px] sm:text-[36px] lg:text-[40px] font-extrabold tracking-tight text-[#0A0A0A] leading-[1.12]">
               From sign-in to service ready in minutes.
             </h2>
           </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">
             {[
               {
                 num: '01',
@@ -689,13 +689,13 @@ export function LandingBelowFold({ onGetStarted, onSignIn }: LandingBelowFoldPro
       </section>
 
       {/* SECTION 4: VISION & MISSION BAND + FINAL CTA */}
-      <section className="py-16 sm:py-24 px-4 sm:px-6 lg:px-10 bg-[#0A0A0A] text-white relative overflow-hidden">
+      <section className="py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 xl:px-12 bg-[#0A0A0A] text-white relative overflow-hidden">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-24 right-[10%] w-[420px] h-[420px] rounded-full bg-[#FFC20E]/12 blur-[120px]"
         />
-        <div className="relative z-10 max-w-6xl mx-auto space-y-14">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="relative z-10 max-w-[1280px] mx-auto space-y-14 lg:space-y-16">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               whileInView={{ opacity: 1, y: 0 }}

@@ -107,7 +107,7 @@ export function Carousel({
       <div
         ref={trackRef}
         onScroll={updateActiveFromScroll}
-        className="carousel-track flex gap-4 overflow-x-auto pb-1 -mx-1 px-1"
+        className="carousel-track flex gap-4 lg:gap-5 overflow-x-auto py-1.5 -my-1.5 px-1 -mx-1"
       >
         {items.map((item, idx) => (
           <div

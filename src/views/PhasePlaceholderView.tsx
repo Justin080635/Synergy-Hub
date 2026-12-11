@@ -1,11 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { motion } from 'motion/react';
 import {
   BarChart3,
   Lock,
   ShieldCheck,
   SlidersHorizontal,
-  UserCheck,
 } from 'lucide-react';
 import {
   Button,
@@ -15,10 +14,10 @@ import {
   EmptyState,
   ProgressBar,
   ProgressRing,
-  RosterTimeline,
   UnitBadge,
   UnitKpiAccent,
 } from '../components/ui';
+import { PublishedRosterViewer } from '../components/roster/PublishedRosterViewer';
 import { useAuth } from '../context/AuthContext';
 import { UNCONFIRMED_MEMBER_BANNER_TEXT } from '../domain/onboarding';
 import {
@@ -29,6 +28,7 @@ import {
 } from '../domain/permissions';
 import { parseNumericProgress } from '../domain/schedule';
 import { getUnitTheme } from '../domain/unitThemes';
+import { computeActionPointMetrics } from '../domain/actionPoints';
 import type { NavTabId } from '../types/synergy';
 
 interface PhasePlaceholderViewProps {
@@ -37,8 +37,7 @@ interface PhasePlaceholderViewProps {
 }
 
 export function PhasePlaceholderView({ section, onNavigate }: PhasePlaceholderViewProps) {
-  const { profile, units, rosterEntries, unitKpis, hodKpis } = useAuth();
-  const [unitFilter, setUnitFilter] = useState<string>('all');
+  const { profile, units, unitKpis, hodKpis, actionItems } = useAuth();
 
   if (!profile) return null;
 
@@ -57,7 +56,7 @@ export function PhasePlaceholderView({ section, onNavigate }: PhasePlaceholderVi
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        className="space-y-6 max-w-2xl"
+        className="space-y-6 max-w-3xl mx-auto"
         data-testid={`unconfirmed-locked-${section}`}
       >
         <div>
@@ -114,127 +113,13 @@ export function PhasePlaceholderView({ section, onNavigate }: PhasePlaceholderVi
   }
 
   if (section === 'rosters') {
-    const filteredRoster =
-      unitFilter === 'all'
-        ? rosterEntries
-        : rosterEntries.filter((r) => r.unitId === unitFilter);
-
     return (
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        className="space-y-6"
       >
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h2 className="text-[28px] font-extrabold tracking-tight text-[#0A0A0A] leading-tight">
-              Service roster
-            </h2>
-            <p className="text-sm text-[#5C5C5C] mt-1">
-              See who&apos;s packing, when to set up, and where each unit serves.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            {rosterEntries.length > 0 && (
-              <div>
-                <label htmlFor="roster-unit-filter" className="sr-only">
-                  Filter roster by unit
-                </label>
-                <select
-                  id="roster-unit-filter"
-                  value={unitFilter}
-                  onChange={(e) => setUnitFilter(e.target.value)}
-                  className="min-h-[44px] pl-4 pr-9 py-2 rounded-xl border border-[#0A0A0A]/15 bg-white text-sm font-medium text-[#0A0A0A] focus:outline-none focus:border-[#0A0A0A]"
-                >
-                  <option value="all">All visible units</option>
-                  {units.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {canOpenAdmin && (
-              <Button
-                variant="outlined"
-                size="sm"
-                onClick={() => onNavigate('admin')}
-                leftIcon={<SlidersHorizontal className="w-4 h-4" aria-hidden="true" />}
-              >
-                Manage rosters
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {filteredRoster.length === 0 ? (
-          <Card padding="none">
-            <EmptyState
-              illustration="calm"
-              unitId={unitFilter !== 'all' ? unitFilter : profile.unitId}
-              title="Nothing assigned yet. Enjoy the calm."
-              description="Once rosters are added for upcoming services, your team's packing and setup assignments will show up here."
-              action={
-                canOpenAdmin ? (
-                  <Button variant="primary" onClick={() => onNavigate('admin')}>
-                    Open Admin Panel
-                  </Button>
-                ) : undefined
-              }
-            />
-          </Card>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredRoster.map((entry) => {
-              const isMine = entry.assignedUserId === profile.uid;
-              return (
-                <Card key={entry.id} interactive padding="md" className="space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0">
-                      <UnitBadge
-                        unitId={entry.unitId}
-                        label={getUnitName(entry.unitId, units)}
-                        size="sm"
-                      />
-                      <h3 className="text-base font-extrabold text-[#0A0A0A]">
-                        {entry.dutyRole}
-                      </h3>
-                      <p className="text-xs text-[#5C5C5C]">
-                        {entry.serviceName} ·{' '}
-                        <span className="font-mono tabular-nums">{entry.date}</span>
-                      </p>
-                    </div>
-                    {isMine && <Chip tone="yellow">Your duty</Chip>}
-                  </div>
-
-                  <div className="flex items-center gap-2 text-xs text-[#5C5C5C]">
-                    <UserCheck className="w-3.5 h-3.5 text-[#0A0A0A] shrink-0" aria-hidden="true" />
-                    <span>
-                      Who&apos;s packing:{' '}
-                      <strong className="text-[#0A0A0A] font-semibold">
-                        {entry.assignedUserName}
-                      </strong>
-                    </span>
-                  </div>
-
-                  <div className="pt-3 border-t border-[#0A0A0A]/[0.06]">
-                    <RosterTimeline
-                      packingTime={entry.packingTime}
-                      packingVenue={entry.packingVenue}
-                      setupTime={entry.setupTime}
-                      setupLocation={entry.setupLocation}
-                      serviceName={entry.serviceName}
-                    />
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-        )}
+        <PublishedRosterViewer onNavigate={onNavigate} />
       </motion.div>
     );
   }
@@ -319,8 +204,63 @@ export function PhasePlaceholderView({ section, onNavigate }: PhasePlaceholderVi
         )}
       </div>
 
+      {/* Action Points Operational KPIs Strip */}
+      {(() => {
+        const scopedItems =
+          profile.role === 'admin' || profile.role === 'hod'
+            ? actionItems
+            : actionItems.filter((a) => a.unitId === profile.unitId);
+        const apMetrics = computeActionPointMetrics(scopedItems);
+        return (
+          <Card padding="md" className="space-y-3" data-testid="kpi-action-points-strip">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#666666]">
+                  Action points health · {profile.role === 'admin' || profile.role === 'hod' ? 'All units' : unitLabel}
+                </p>
+                <p className="text-sm font-bold text-[#0A0A0A] mt-0.5">
+                  Weekly review follow-through &amp; recurring fault rate
+                </p>
+              </div>
+              <Button variant="outlined" size="sm" onClick={() => onNavigate('actions')}>
+                Open Weekly Review
+              </Button>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-[12px] bg-[#FAFAF7] border border-[#EBEBE5] p-3">
+                <p className="text-[11px] font-semibold text-[#5C5C5C]">Open items</p>
+                <p className="text-2xl font-extrabold tabular-nums text-[#0A0A0A] mt-1">
+                  {apMetrics.openCount}
+                </p>
+                <p className="text-[11px] text-[#666666] mt-0.5">
+                  {apMetrics.waitingVerificationCount} awaiting verify
+                </p>
+              </div>
+              <div className="rounded-[12px] bg-[#FAFAF7] border border-[#EBEBE5] p-3">
+                <p className="text-[11px] font-semibold text-[#5C5C5C]">Avg days to close</p>
+                <p className="text-2xl font-extrabold tabular-nums text-[#0A0A0A] mt-1">
+                  {apMetrics.avgDaysToClose > 0 ? `${apMetrics.avgDaysToClose}d` : '—'}
+                </p>
+                <p className="text-[11px] text-[#666666] mt-0.5">
+                  {apMetrics.closedCount} resolved
+                </p>
+              </div>
+              <div className="rounded-[12px] bg-[#FAFAF7] border border-[#EBEBE5] p-3">
+                <p className="text-[11px] font-semibold text-[#5C5C5C]">Repeat rate</p>
+                <p className="text-2xl font-extrabold tabular-nums text-[#0A0A0A] mt-1">
+                  {apMetrics.repeatRatePercent}%
+                </p>
+                <p className="text-[11px] text-[#666666] mt-0.5">
+                  {apMetrics.topRepeatThreads.length} repeat thread{apMetrics.topRepeatThreads.length === 1 ? '' : 's'}
+                </p>
+              </div>
+            </div>
+          </Card>
+        );
+      })()}
+
       {/* Explicit Visibility Scope Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <Card padding="md" className="space-y-2">
           <div className="flex items-center gap-2.5">
             <span

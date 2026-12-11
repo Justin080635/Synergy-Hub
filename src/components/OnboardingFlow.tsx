@@ -407,8 +407,8 @@ export function OnboardingFlow({ mode = 'full' }: OnboardingFlowProps) {
       data-mode={mode}
     >
       {/* Top Progress Header with Back Button & Smooth Animated Progress Bar */}
-      <header className="sticky top-0 z-20 px-4 sm:px-6 pt-4 pb-3 bg-[#FAFAF7]/90 backdrop-blur-md border-b border-[#0A0A0A]/[0.05]">
-        <div className="max-w-xl mx-auto space-y-2.5">
+      <header className="sticky top-0 z-20 px-4 sm:px-6 lg:px-8 pt-4 pb-3 bg-[#FAFAF7]/90 backdrop-blur-md border-b border-[#0A0A0A]/[0.05]">
+        <div className="max-w-2xl mx-auto space-y-2.5">
           <div className="flex items-center justify-between gap-3">
             <div className="w-24 flex items-center">
               {currentIndex > 0 ? (
@@ -472,8 +472,8 @@ export function OnboardingFlow({ mode = 'full' }: OnboardingFlowProps) {
       </header>
 
       {/* Main Carousel Stage */}
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pt-5 pb-10 sm:py-8 sm:pb-12">
-        <div className="w-full max-w-xl">
+      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8 pt-5 pb-10 sm:py-10 sm:pb-14">
+        <div className="w-full max-w-2xl">
           <AnimatePresence mode="wait" initial={false} custom={direction}>
             <motion.div
               key={screenId}
@@ -1501,7 +1501,7 @@ export function OnboardingFlow({ mode = 'full' }: OnboardingFlowProps) {
 
       {/* Bottom Primary Yellow CTA + Skip option on Personal screen */}
       <footer className="sticky bottom-0 z-20 px-4 sm:px-6 pt-3.5 pb-6 bg-[#FAFAF7]/95 backdrop-blur-md border-t border-[#0A0A0A]/[0.08]">
-        <div className="max-w-xl mx-auto space-y-2">
+        <div className="max-w-2xl mx-auto space-y-2">
           <Button
             variant="primary"
             size="lg"

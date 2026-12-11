@@ -110,7 +110,7 @@ export function ServiceSettingsView() {
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-      className="space-y-6 max-w-4xl"
+      className="space-y-7 w-full"
     >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -321,7 +321,7 @@ export function ServiceSettingsView() {
           {services.map((svc) => (
             <div
               key={svc.id}
-              className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">

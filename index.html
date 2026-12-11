@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color: #0A0A0A;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -9,6 +9,18 @@
     <meta property="og:description" content="Operations hub for the Technical Team Ministry of Disciples Christian Network — managing roles, units, rosters, SOPs, rules, tasks, and KPIs." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- PWA Manifest, Theme Color & Apple Home Screen Support -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0A0A0A" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Synergy" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -20,9 +32,80 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+
+    <!-- Zero white flash launch splash styles (rendered before JS bundle loads) -->
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        background-color: #0A0A0A;
+        min-height: 100%;
+      }
+      #synergy-boot-splash {
+        min-height: 100dvh;
+        width: 100%;
+        background: radial-gradient(circle at 50% 38%, rgba(255, 194, 14, 0.14), rgba(10, 10, 10, 1) 58%), #0A0A0A;
+        color: #FFFFFF;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      #synergy-boot-splash .synergy-splash-mark {
+        width: 72px;
+        height: 72px;
+        border-radius: 22px;
+        background: #141412;
+        border: 1px solid rgba(255, 194, 14, 0.28);
+        box-shadow: 0 18px 46px rgba(255, 194, 14, 0.18);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: synergySplashPulse 1.6s ease-in-out infinite;
+      }
+      #synergy-boot-splash .synergy-splash-title {
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: #FFFFFF;
+      }
+      #synergy-boot-splash .synergy-splash-sub {
+        font-size: 12px;
+        font-weight: 600;
+        color: rgba(255, 255, 255, 0.62);
+      }
+      @keyframes synergySplashPulse {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.04); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #synergy-boot-splash .synergy-splash-mark { animation: none; }
+      }
+    </style>
   </head>
   <body class="bg-[#0A0A0A] text-[#0A0A0A] antialiased selection:bg-[#FFC20E]/40 selection:text-[#0A0A0A]">
-    <div id="root"></div>
+    <div id="root">
+      <!-- Branded Launch Splash (replaced seamlessly on React mount; prevents any white flash) -->
+      <div id="synergy-boot-splash" role="status" aria-label="Loading Synergy Hub">
+        <div class="synergy-splash-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="46" height="46" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <g stroke="#FFC20E" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9.6 19.2C9.9 12.6 14.5 8.2 20.6 8.2C24.4 8.2 27.6 9.8 29.5 12.5" />
+              <path d="M25.6 12.6L29.8 12.9L29.7 8.7" stroke-width="2.6" />
+              <path d="M30.4 20.8C30.1 27.4 25.5 31.8 19.4 31.8C15.6 31.8 12.4 30.2 10.5 27.5" />
+              <path d="M14.4 27.4L10.2 27.1L10.3 31.3" stroke-width="2.6" />
+              <path d="M13.5 20H16.6L18.5 15.2L20.8 24.8L22.8 17.6L24.2 20H26.5" stroke-width="2.6" />
+            </g>
+          </svg>
+        </div>
+        <div style="text-align: center;">
+          <div class="synergy-splash-title">Synergy Hub</div>
+          <div class="synergy-splash-sub">DCN Technical Team Ministry</div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

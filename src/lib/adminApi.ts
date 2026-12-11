@@ -273,6 +273,100 @@ export async function parseRosterFileWithGemini(params: {
 }
 
 /**
+ * Fallback helper called ONLY when the deterministic rule-based parser leaves unreadable lines.
+ * Never blocks or throws away already-parsed deterministic rows if AI is offline or unavailable.
+ */
+export async function parseUnreadableRosterLinesWithGemini(params: {
+  unreadableLines: { lineNumber: number; text: string; reason: string }[];
+  titleLine: string;
+  month: number | null;
+  year: number | null;
+  unitHint?: string;
+  dutyRoleHint?: string;
+  memberNames: string[];
+  serviceNames: string[];
+  firebaseUser: User | null;
+  isPreviewMode: boolean;
+}): Promise<{
+  rows: RawParsedRosterRow[];
+  warnings: string[];
+  unavailable: boolean;
+}> {
+  if (params.unreadableLines.length === 0) {
+    return { rows: [], warnings: [], unavailable: false };
+  }
+
+  // Offline or preview mode: keep readable deterministic rows & surface unreadable lines for manual fix
+  if (
+    params.isPreviewMode ||
+    !params.firebaseUser ||
+    (typeof navigator !== 'undefined' && !navigator.onLine)
+  ) {
+    return {
+      rows: [],
+      warnings: [
+        'AI helper is offline right now. Your readable lines were converted — review or fix the flagged lines manually below.',
+      ],
+      unavailable: true,
+    };
+  }
+
+  try {
+    const idToken = await params.firebaseUser.getIdToken();
+    const response = await fetch('/api/admin/parse-roster-fallback', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        unreadableLines: params.unreadableLines.map((l) => ({
+          lineNumber: l.lineNumber,
+          text: l.text,
+        })),
+        titleLine: params.titleLine,
+        month: params.month,
+        year: params.year,
+        unitHint: params.unitHint ?? '',
+        dutyRoleHint: params.dutyRoleHint ?? '',
+        memberNames: params.memberNames.slice(0, 120),
+        serviceNames: params.serviceNames.slice(0, 20),
+      }),
+    });
+
+    if (!response.ok) {
+      return {
+        rows: [],
+        warnings: [
+          'AI fallback could not be reached. Your readable lines are ready — fix the remaining lines manually below.',
+        ],
+        unavailable: true,
+      };
+    }
+
+    const data = (await response.json().catch(() => ({}))) as {
+      rows?: RawParsedRosterRow[];
+      warnings?: string[];
+      unavailable?: boolean;
+    };
+
+    return {
+      rows: Array.isArray(data.rows) ? data.rows : [],
+      warnings: Array.isArray(data.warnings) ? data.warnings : [],
+      unavailable: Boolean(data.unavailable),
+    };
+  } catch {
+    return {
+      rows: [],
+      warnings: [
+        'AI fallback is temporarily unavailable. Your readable lines are ready — fix any flagged lines manually below.',
+      ],
+      unavailable: true,
+    };
+  }
+}
+
+/**
  * Extracts searchable plain text from an uploaded SOP or Rules document via server-side API.
  */
 export async function extractDocumentText(params: {

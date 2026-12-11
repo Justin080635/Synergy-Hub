@@ -14,12 +14,14 @@ import {
   BookOpen,
   CalendarClock,
   CheckCheck,
+  ClipboardCheck,
   Clock,
   Home,
   Layers,
   LayoutDashboard,
   LogOut,
   Megaphone,
+  Plus,
   Settings,
   ShieldCheck,
   User,
@@ -44,6 +46,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import type { NavTabId, UserRole } from '../types/synergy';
 import { BrandMark } from './BrandMark';
+import { PwaChrome } from './PwaChrome';
+import { QuickSubmitSheet } from './actions/QuickSubmitSheet';
 import { SyncDrawer } from './SyncDrawer';
 import { SyncIcon } from './SyncIcon';
 import { Avatar, Button, Toast, getInitials } from './ui';
@@ -61,6 +65,7 @@ interface NavItem {
 
 const DESKTOP_NAV_ITEMS: readonly NavItem[] = [
   { id: 'dashboard', label: 'Home', shortLabel: 'Home', icon: Home },
+  { id: 'actions', label: 'Action Points', shortLabel: 'Review', icon: ClipboardCheck },
   { id: 'admin', label: 'Admin Panel', shortLabel: 'Admin', icon: LayoutDashboard },
   {
     id: 'rosters',
@@ -112,6 +117,7 @@ const MOBILE_RIGHT_ITEMS: readonly NavItem[] = [
 
 const VIEW_TITLES: Record<NavTabId, string> = {
   dashboard: 'Home',
+  actions: 'Action Points & Weekly Review',
   admin: 'Admin Panel',
   rosters: 'Service Roster',
   library: 'SOPs & Rules',
@@ -173,9 +179,9 @@ const DesktopSidebarNav = memo(function DesktopSidebarNav({
   return (
     <aside
       aria-label="Primary navigation"
-      className="hidden lg:flex lg:flex-col lg:w-[244px] lg:fixed lg:inset-y-0 lg:left-0 bg-[#0A0A0A] text-white z-30"
+      className="hidden lg:flex lg:flex-col lg:w-[260px] lg:fixed lg:inset-y-0 lg:left-0 bg-[#0A0A0A] text-white z-30"
     >
-      <div className="h-16 px-5 border-b border-white/10 flex items-center gap-3 shrink-0">
+      <div className="h-16 px-6 border-b border-white/10 flex items-center gap-3 shrink-0">
         <BrandMark size="sm" inverted />
         <span className="font-display text-base font-extrabold tracking-tight text-white whitespace-nowrap">
           Synergy Hub
@@ -298,11 +304,11 @@ const DesktopSidebarNav = memo(function DesktopSidebarNav({
             <span className="min-w-0 flex-1 block">
               <span className="block text-sm font-bold truncate">{displayName}</span>
               <span
-                className={`block text-xs truncate ${
-                  activeTab === 'account' ? 'text-[#0A0A0A]/80' : 'text-white/60'
+                className={`block text-[11px] truncate ${
+                  activeTab === 'account' ? 'text-[#0A0A0A]/80' : 'text-white/65'
                 }`}
               >
-                {roleLabel} · {unitLabel}
+                {role === 'hod' ? 'HOD' : roleLabel} · {unitLabel}
               </span>
             </span>
           </span>
@@ -481,6 +487,9 @@ export function AppShell({
     signOutUser,
     actionFeedback,
     clearFeedback,
+    quickSubmitOpen,
+    setQuickSubmitOpen,
+    pendingVerificationItems,
   } = useAuth();
   const [syncAnswering, setSyncAnswering] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -620,60 +629,73 @@ export function AppShell({
       />
 
       {/* Main Column */}
-      <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:pl-[244px]">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:pl-[260px]">
         {/* Desktop Frosted Glass Sticky Header */}
-        <header className="hidden lg:flex h-16 glass-surface border-t-0 border-x-0 px-8 items-center justify-between gap-8 sticky top-0 z-20">
-          <div className="flex items-center gap-2 text-sm min-w-0">
-            <span className="text-[#5C5C5C] whitespace-nowrap">Synergy Hub</span>
-            <span className="text-[#0A0A0A]/25" aria-hidden="true">
-              /
-            </span>
-            <h1 className="font-display font-bold text-[#0A0A0A] truncate">
-              {currentTitle}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-4 shrink-0">
-            <div className="text-xs text-[#5C5C5C] flex items-center gap-2 whitespace-nowrap">
-              <span className="font-bold text-[#0A0A0A]">{roleLabel}</span>
-              <span aria-hidden="true" className="text-[#0A0A0A]/25">
-                ·
+        <header className="hidden lg:flex h-16 glass-surface border-t-0 border-x-0 items-center sticky top-0 z-20">
+          <div className="w-full max-w-[1280px] mx-auto px-6 lg:px-10 flex items-center justify-between gap-8">
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-[#5C5C5C] whitespace-nowrap">Synergy Hub</span>
+              <span className="text-[#0A0A0A]/25" aria-hidden="true">
+                /
               </span>
-              <span>{unitLabel}</span>
-              <span aria-hidden="true" className="text-[#0A0A0A]/25">
-                ·
-              </span>
-              <span className="font-mono tabular-nums">{profile.memberCode}</span>
+              <h1 className="font-display font-bold text-[#0A0A0A] truncate">
+                {currentTitle}
+              </h1>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setNotifOpen((prev) => !prev)}
-              aria-label="Open notifications"
-              aria-expanded={notifOpen}
-              data-tour="nav-notifications"
-              data-testid="notif-bell-desktop"
-              className="relative min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#0A0A0A] hover:bg-[#0A0A0A]/6 transition-colors active:scale-95"
-            >
-              <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
-              {totalBadgeCount > 0 && (
-                <span
-                  data-testid="notif-badge-desktop"
-                  className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FFC20E] text-[#0A0A0A] text-[10px] font-extrabold tabular-nums flex items-center justify-center ring-2 ring-white"
-                >
-                  {totalBadgeCount > 9 ? '9+' : totalBadgeCount}
+            <div className="flex items-center gap-4 shrink-0">
+              <div className="text-xs text-[#5C5C5C] flex items-center gap-2 whitespace-nowrap">
+                <span className="font-bold text-[#0A0A0A]">{roleLabel}</span>
+                <span aria-hidden="true" className="text-[#0A0A0A]/25">
+                  ·
                 </span>
-              )}
-            </button>
+                <span>{unitLabel}</span>
+                <span aria-hidden="true" className="text-[#0A0A0A]/25">
+                  ·
+                </span>
+                <span className="font-mono tabular-nums">{profile.memberCode}</span>
+              </div>
 
-            <Button
-              variant="outlined"
-              size="sm"
-              onClick={signOutUser}
-              leftIcon={<LogOut className="w-3.5 h-3.5" aria-hidden="true" />}
-            >
-              Sign out
-            </Button>
+              <button
+                type="button"
+                onClick={() => setQuickSubmitOpen(true)}
+                aria-label="Submit an action point"
+                data-testid="quick-submit-trigger-desktop"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#0A0A0A] text-[#FFC20E] text-xs font-extrabold hover:bg-[#1E1E1E] transition-colors active:scale-95 shadow-sm"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Action point</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="Open notifications"
+                aria-expanded={notifOpen}
+                data-tour="nav-notifications"
+                data-testid="notif-bell-desktop"
+                className="relative min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#0A0A0A] hover:bg-[#0A0A0A]/6 transition-colors active:scale-95"
+              >
+                <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
+                {totalBadgeCount > 0 && (
+                  <span
+                    data-testid="notif-badge-desktop"
+                    className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FFC20E] text-[#0A0A0A] text-[10px] font-extrabold tabular-nums flex items-center justify-center ring-2 ring-white"
+                  >
+                    {totalBadgeCount > 9 ? '9+' : totalBadgeCount}
+                  </span>
+                )}
+              </button>
+
+              <Button
+                variant="outlined"
+                size="sm"
+                onClick={signOutUser}
+                leftIcon={<LogOut className="w-3.5 h-3.5" aria-hidden="true" />}
+              >
+                Sign out
+              </Button>
+            </div>
           </div>
         </header>
 
@@ -744,6 +766,24 @@ export function AppShell({
                 <Settings className="w-5 h-5" aria-hidden="true" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onSelectTab('actions')}
+              aria-label="Open Action Points & Weekly Review"
+              data-testid="nav-actions-mobile"
+              className={`relative min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors active:scale-95 ${
+                activeTab === 'actions'
+                  ? 'bg-[#FFC20E] text-[#0A0A0A]'
+                  : 'text-[#0A0A0A] hover:bg-[#0A0A0A]/5'
+              }`}
+            >
+              <ClipboardCheck className="w-5 h-5" aria-hidden="true" />
+              {pendingVerificationItems.length > 0 && activeTab !== 'actions' && (
+                <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#FFC20E] text-[#0A0A0A] text-[10px] font-extrabold flex items-center justify-center">
+                  {pendingVerificationItems.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => onSelectTab('units')}
@@ -952,7 +992,8 @@ export function AppShell({
         />
 
         {/* Main Scrollable Content */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-32 lg:pt-8 lg:pb-16">
+        <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-10 pt-6 pb-32 lg:pt-9 lg:pb-16">
+          <PwaChrome />
           {children}
         </main>
       </div>
@@ -965,6 +1006,29 @@ export function AppShell({
         onAnsweringChange={setSyncAnswering}
         queuedQuestion={queuedSyncQuestion}
         onConsumedQueuedQuestion={onConsumedQueuedSyncQuestion}
+      />
+
+      {/* Mobile Floating "+" Quick Submit Button positioned cleanly above bottom nav */}
+      {!syncOpen && (
+        <button
+          type="button"
+          onClick={() => {
+            triggerLightHaptic();
+            setQuickSubmitOpen(true);
+          }}
+          aria-label="Quick submit an action point"
+          data-testid="quick-submit-trigger-mobile"
+          className="lg:hidden fixed right-4 bottom-[92px] z-30 w-13 h-13 rounded-full bg-[#0A0A0A] text-[#FFC20E] border-2 border-[#FFC20E]/70 shadow-[0_10px_28px_rgba(10,10,10,0.3)] flex items-center justify-center active:scale-95 transition-transform"
+        >
+          <Plus className="w-6 h-6" aria-hidden="true" />
+        </button>
+      )}
+
+      {/* Quick Submit Action Point Sheet */}
+      <QuickSubmitSheet
+        open={quickSubmitOpen}
+        onClose={() => setQuickSubmitOpen(false)}
+        onOpenActionItem={() => onSelectTab('actions')}
       />
 
       {/* Mobile Floating Pill-Shaped Black Glass Bottom Navigation (Home, Roster, Sync, SOPs, Profile) */}

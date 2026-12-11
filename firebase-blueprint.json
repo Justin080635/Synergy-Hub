@@ -126,6 +126,10 @@
           "type": "string",
           "maxLength": 32
         },
+        "fcmTokens": {
+          "type": "array",
+          "description": "Bounded list (max 10 items) of Firebase Cloud Messaging device tokens for push notifications."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -358,14 +362,30 @@
           "minLength": 2,
           "maxLength": 120
         },
+        "eventType": {
+          "type": "string",
+          "enum": ["service", "rehearsal", "setup"]
+        },
         "unitId": {
           "type": "string",
           "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "dutyRoleId": {
+          "type": "string",
+          "maxLength": 128
         },
         "dutyRole": {
           "type": "string",
           "minLength": 2,
           "maxLength": 120
+        },
+        "dutyTypeId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "dutyMode": {
+          "type": "string",
+          "enum": ["onsite", "online"]
         },
         "assignedUserId": {
           "type": "string",
@@ -376,6 +396,26 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        },
+        "backupUserId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "backupUserName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "confirmationStatus": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "declined"]
+        },
+        "declineReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "respondedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "packingItems": {
           "type": "array",
@@ -1202,6 +1242,1008 @@
         "status",
         "updatedAt"
       ]
+    },
+    "DutyRole": {
+      "title": "DutyRole",
+      "description": "Reusable unit-scoped duty role catalog entry with linked SOP section, required skills, and staffing count.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "linkedSopId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "linkedSopSection": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "requiredSkills": {
+          "type": "array",
+          "description": "Bounded list (max 10 items) of required skill tags from onboarding skills."
+        },
+        "peopleNeeded": {
+          "type": "number",
+          "description": "Number of team members needed for this role per service (1 to 20)."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "unitId",
+        "name",
+        "description",
+        "linkedSopId",
+        "linkedSopSection",
+        "requiredSkills",
+        "peopleNeeded",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DutySwapRequest": {
+      "title": "DutySwapRequest",
+      "description": "Member-initiated request to swap a scheduled roster duty with a qualified same-unit teammate, subject to one-tap Unit Head approval.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rosterEntryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dutyRole": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "requesterUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterUserName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "targetUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetUserName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "cancelled"]
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "rosterEntryId",
+        "unitId",
+        "serviceName",
+        "date",
+        "dutyRole",
+        "requesterUserId",
+        "requesterUserName",
+        "targetUserId",
+        "targetUserName",
+        "reason",
+        "status",
+        "reviewedBy",
+        "reviewedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RosterAuditLog": {
+      "title": "RosterAuditLog",
+      "description": "Append-only audit log recording all duty role, roster assignment, confirmation, decline, and swap changes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "role_created",
+            "role_updated",
+            "role_deleted",
+            "duty_assigned",
+            "duty_updated",
+            "duty_deleted",
+            "week_copied",
+            "duty_confirmed",
+            "duty_declined",
+            "swap_requested",
+            "swap_approved",
+            "swap_rejected"
+          ]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["duty_role", "roster_entry", "duty_swap"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "hod", "unit_head", "member"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "unitId",
+        "action",
+        "targetType",
+        "targetId",
+        "summary",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "createdAt"
+      ]
+    },
+    "CheckInSession": {
+      "title": "CheckInSession",
+      "description": "Leader-opened rotating QR check-in session for a service, setup, or rehearsal.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitScope": {
+          "type": "string",
+          "enum": ["all", "console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["service", "rehearsal", "setup"]
+        },
+        "eventDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "setupTime": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "secretSalt": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "unitScope",
+        "serviceName",
+        "eventType",
+        "eventDate",
+        "setupTime",
+        "secretSalt",
+        "isActive",
+        "createdBy",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Individual member check-in record with punctuality against setup time and check-in method. Readable only by owner, own unit head, HOD, and Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "memberPhotoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "memberCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^DCN-[A-Z0-9\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["service", "rehearsal", "setup"]
+        },
+        "eventDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "setupTime": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "checkedInAtIso": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "method": {
+          "type": "string",
+          "enum": ["leader_scan", "event_qr", "manual"]
+        },
+        "punctuality": {
+          "type": "string",
+          "enum": ["early", "on_time", "late"]
+        },
+        "recordedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "userId",
+        "memberName",
+        "memberPhotoURL",
+        "memberCode",
+        "unitId",
+        "serviceName",
+        "eventType",
+        "eventDate",
+        "setupTime",
+        "checkedInAtIso",
+        "method",
+        "punctuality",
+        "recordedBy",
+        "recordedByName",
+        "createdAt"
+      ]
+    },
+    "MemberAvailability": {
+      "title": "MemberAvailability",
+      "description": "Member availability status per upcoming service, rehearsal, or setup with leader-only reason. Readable only by owner, own unit head, HOD, and Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["service", "rehearsal", "setup"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["available", "unavailable", "tentative"]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "repeatWeekly": {
+          "type": "boolean"
+        },
+        "dayOfWeek": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "memberName",
+        "unitId",
+        "date",
+        "serviceName",
+        "eventType",
+        "status",
+        "reason",
+        "repeatWeekly",
+        "dayOfWeek",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PostServiceReport": {
+      "title": "PostServiceReport",
+      "description": "Unit post-service or rehearsal execution report with rating, issues (carrying over open items), equipment faults, attendance, and follow-up actions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"]
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["service", "rehearsal"]
+        },
+        "eventDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "reporterUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "assignedReporterUserId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assignedReporterName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "overallRating": {
+          "type": "number"
+        },
+        "whatWentWell": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "issues": {
+          "type": "array",
+          "description": "Bounded list (max 20 items) of reported or carried-over service issues."
+        },
+        "equipmentFaults": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "attendanceCount": {
+          "type": "number"
+        },
+        "expectedCount": {
+          "type": "number"
+        },
+        "rosterSummary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "followUpActions": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "unitId",
+        "serviceName",
+        "eventType",
+        "eventDate",
+        "reporterUserId",
+        "reporterName",
+        "overallRating",
+        "whatWentWell",
+        "issues",
+        "equipmentFaults",
+        "attendanceCount",
+        "expectedCount",
+        "rosterSummary",
+        "followUpActions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrainingCompetency": {
+      "title": "TrainingCompetency",
+      "description": "Unit competency tied to duty roles and SOP sections for the Training Tracker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "dutyRoleNames": { "type": "array", "description": "Bounded list (<= 10) of duty role names linked to this competency." },
+        "sopId": { "type": "string", "maxLength": 128 },
+        "sopSection": { "type": "string", "maxLength": 160 },
+        "order": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "unitId", "title", "description", "dutyRoleNames", "order", "isActive", "createdAt", "updatedAt"]
+    },
+    "UnitTrainer": {
+      "title": "UnitTrainer",
+      "description": "Leader-managed lookup marking a member as a designated trainer for a specific unit (id: unitId_userId).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "unitId", "userId", "grantedBy", "updatedAt"]
+    },
+    "MemberTrainingProgress": {
+      "title": "MemberTrainingProgress",
+      "description": "Member competency level (learning, can_assist, independent, can_train), assessment note, date, and sign-off request state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "competencyId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["learning", "can_assist", "independent", "can_train"] },
+        "note": { "type": "string", "maxLength": 400 },
+        "assessedDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "signOffRequested": { "type": "boolean" },
+        "signOffRequestedAt": { "type": "string", "maxLength": 40 },
+        "signOffRequestNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "memberName", "unitId", "competencyId", "level", "note", "assessedDate", "updatedBy", "updatedByName", "signOffRequested", "createdAt", "updatedAt"]
+    },
+    "ShoutOut": {
+      "title": "ShoutOut",
+      "description": "Recognition post celebrating a team member with optional tag, leader feature flag, and thumbs-up reactions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "recipientUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "recipientPhotoURL": { "type": "string", "maxLength": 500 },
+        "recipientUnitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "scope": { "type": "string", "enum": ["unit", "department"] },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "message": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "tag": { "type": "string", "maxLength": 60 },
+        "featured": { "type": "boolean" },
+        "featuredBy": { "type": "string", "maxLength": 128 },
+        "likedByUserIds": { "type": "array", "description": "Bounded list (<= 200) of user UIDs who reacted with thumbs-up." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderUserId", "senderName", "recipientUserId", "recipientName", "recipientPhotoURL", "recipientUnitId", "scope", "unitId", "message", "tag", "featured", "likedByUserIds", "createdAt", "updatedAt"]
+    },
+    "ActionItem": {
+      "title": "ActionItem",
+      "description": "Member-submitted or meeting-extracted operational action point for weekly review, recurring issue threading, and reporter verification. When isAnonymous is true, reporterUserId is strictly empty and reporterDisplayName is 'Anonymous'.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "suggestedFix": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "enum": ["equipment_fault", "audio_sound", "power_electrical", "setup_cabling", "broadcast_stream", "roster_people", "sop_process", "safety_other"] },
+        "tags": { "type": "array", "description": "Bounded list (<= 12) of short keyword tags." },
+        "equipmentTag": { "type": "string", "maxLength": 100 },
+        "eventLabel": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "eventDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "eventType": { "type": "string", "enum": ["service", "rehearsal", "meeting", "other"] },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "status": { "type": "string", "enum": ["new", "in_review", "planned", "done", "verified", "wont_do"] },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 100 },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "reviewWeek": { "type": "string", "minLength": 6, "maxLength": 16 },
+        "resolutionNote": { "type": "string", "maxLength": 500 },
+        "wontDoReason": { "type": "string", "maxLength": 400 },
+        "isAnonymous": { "type": "boolean" },
+        "isPublicToUnit": { "type": "boolean" },
+        "reporterUserId": { "type": "string", "maxLength": 128 },
+        "reporterDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "meTooUserIds": { "type": "array", "description": "Bounded list (<= 200) of UIDs confirming they also saw the issue." },
+        "linkedThreadId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "linkedItemIds": { "type": "array", "description": "Bounded list (<= 50) of linked action item IDs." },
+        "reopenCount": { "type": "number" },
+        "photoDataUrl": { "type": "string", "maxLength": 120000 },
+        "voiceNoteTranscript": { "type": "string", "maxLength": 500 },
+        "voiceNoteDurationSec": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["quick_submit", "post_service_report", "meeting_notes"] },
+        "sourceReportId": { "type": "string", "maxLength": 128 },
+        "sourceMeetingDate": { "type": "string", "maxLength": 10 },
+        "doneAtIso": { "type": "string", "maxLength": 40 },
+        "verifiedAtIso": { "type": "string", "maxLength": 40 },
+        "history": { "type": "array", "description": "Bounded audit log (<= 60 entries) of status, owner, due date, and verification changes." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "text", "suggestedFix", "category", "tags", "equipmentTag", "eventLabel", "eventDate", "eventType", "unitId", "severity", "status", "ownerUid", "ownerName", "dueDate", "reviewWeek", "resolutionNote", "wontDoReason", "isAnonymous", "isPublicToUnit", "reporterUserId", "reporterDisplayName", "meTooUserIds", "linkedThreadId", "linkedItemIds", "reopenCount", "photoDataUrl", "voiceNoteTranscript", "voiceNoteDurationSec", "sourceType", "sourceReportId", "sourceMeetingDate", "doneAtIso", "verifiedAtIso", "history", "createdAt", "updatedAt"]
+    },
+    "ActionItemAuthor": {
+      "title": "ActionItemAuthor",
+      "description": "Strictly isolated anonymous author lookup table readable ONLY by the original reporter (for My Items and Done verification) and Admin. Unit Heads and HODs cannot read this collection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "itemId", "reporterUserId", "reporterDisplayName", "unitId", "createdAt"]
+    },
+    "PackingTemplate": {
+      "title": "PackingTemplate",
+      "description": "Reusable unit packing list template with items, containers, remember notes, doNotBring list, and version history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "eventType": { "type": "string", "enum": ["sunday", "tuesday", "rehearsal", "external_meeting", "custom"] },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "items": { "type": "array", "maxItems": 250 },
+        "doNotBring": { "type": "array", "maxItems": 60, "items": { "type": "string", "maxLength": 120 } },
+        "versionHistory": { "type": "array", "maxItems": 40 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 100 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "eventType", "unitId", "notes", "items", "doNotBring", "versionHistory", "createdByUid", "createdByName", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "PackingRun": {
+      "title": "PackingRun",
+      "description": "Event-specific packing checklist run tracking packed ticks, assignees, leader sign-off, and post-event pack-down results.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templateId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "templateTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "eventType": { "type": "string", "enum": ["sunday", "tuesday", "rehearsal", "external_meeting", "custom"] },
+        "eventLabel": { "type": "string", "maxLength": 140 },
+        "eventDate": { "type": "string", "maxLength": 32 },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "packingTime": { "type": "string", "maxLength": 64 },
+        "packingVenue": { "type": "string", "maxLength": 160 },
+        "itemStates": { "type": "object" },
+        "packDownResults": { "type": "object" },
+        "signOff": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "templateId", "templateTitle", "eventType", "eventLabel", "eventDate", "unitId", "packingTime", "packingVenue", "itemStates", "packDownResults", "signOff", "createdAt", "updatedAt"]
+    },
+    "PackingLibraryItem": {
+      "title": "PackingLibraryItem",
+      "description": "Team-wide remembered packing item with usual container, note, remember note, quantity, and co-packed frequency.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "normalizedName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "usualContainer": { "type": "string", "maxLength": 120 },
+        "usualNote": { "type": "string", "maxLength": 300 },
+        "usualRememberNote": { "type": "string", "maxLength": 300 },
+        "usualQuantity": { "type": "number", "minimum": 1, "maximum": 999 },
+        "usualCategory": { "type": "string", "maxLength": 80 },
+        "useCount": { "type": "number", "minimum": 1, "maximum": 9999 },
+        "recentTemplateIds": { "type": "array", "maxItems": 20 },
+        "coPackedCounts": { "type": "object" },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "archived": { "type": "boolean" },
+        "lastUsedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "normalizedName", "usualContainer", "usualNote", "usualRememberNote", "usualQuantity", "usualCategory", "useCount", "recentTemplateIds", "coPackedCounts", "unitId", "archived", "lastUsedAtIso", "createdAt", "updatedAt"]
+    },
+    "PackingPersonalReminder": {
+      "title": "PackingPersonalReminder",
+      "description": "Strictly private per-member personal reminder note on a packing item, accessible ONLY by that member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templateId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "itemId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "templateId", "itemId", "note", "updatedAt"]
+    },
+    "DutyType": {
+      "title": "DutyType",
+      "description": "Reusable duty type definition (Timestamps, Quality Control Listening, Audio Editor, Packing, or custom) with checklist template steps, mode, output recipient role, reviewer role, and reminder timings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "unitId": { "type": "string", "enum": ["all", "console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "mode": { "type": "string", "enum": ["onsite", "online", "either"] },
+        "description": { "type": "string", "maxLength": 320 },
+        "timingHint": { "type": "string", "maxLength": 80 },
+        "steps": { "type": "array", "maxItems": 25 },
+        "outputRecipientRole": { "type": "string", "maxLength": 80 },
+        "reviewerRole": { "type": "string", "enum": ["audio_editing_unit_head", "quality_control", "hod", "admin"] },
+        "reminderMinutesBefore": { "type": "array", "maxItems": 6 },
+        "isSystemSeed": { "type": "boolean" },
+        "isPackingType": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "name", "unitId", "mode", "description", "timingHint", "steps", "outputRecipientRole", "reminderMinutesBefore", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DutyChecklistRun": {
+      "title": "DutyChecklistRun",
+      "description": "Per-roster-entry checklist execution state tracking member acknowledgement, mode (onsite/online), step ticks, status, and leader nudge logs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rosterEntryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dutyTypeId": { "type": "string", "maxLength": 128 },
+        "dutyTypeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "mode": { "type": "string", "enum": ["onsite", "online"] },
+        "assignedUserId": { "type": "string", "maxLength": 128 },
+        "assignedUserName": { "type": "string", "maxLength": 100 },
+        "acknowledged": { "type": "boolean" },
+        "acknowledgedAtIso": { "type": "string", "maxLength": 40 },
+        "acknowledgedByUid": { "type": "string", "maxLength": 128 },
+        "acknowledgedByName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["not_acknowledged", "in_progress", "done"] },
+        "stepStates": { "type": "object" },
+        "nudgedAtIso": { "type": "string", "maxLength": 40 },
+        "nudgeCount": { "type": "number", "minimum": 0, "maximum": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "rosterEntryId", "dutyTypeId", "dutyTypeName", "unitId", "serviceName", "date", "mode", "assignedUserId", "assignedUserName", "acknowledged", "status", "stepStates", "nudgeCount", "createdAt", "updatedAt"]
+    },
+    "TimestampSession": {
+      "title": "TimestampSession",
+      "description": "Service teaching timestamp log recorded during service and handed off with a raw recording link to the assigned Audio Editor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rosterEntryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "editorUid": { "type": "string", "maxLength": 128 },
+        "editorName": { "type": "string", "maxLength": 100 },
+        "timerStartedAtMs": { "type": ["number", "null"] },
+        "accumulatedMs": { "type": "number", "minimum": 0 },
+        "timerRestartedAtIso": { "type": "string", "maxLength": 40 },
+        "marks": { "type": "array", "maxItems": 200 },
+        "rawRecordingUrl": { "type": "string", "maxLength": 500 },
+        "formattedText": { "type": "string", "maxLength": 20000 },
+        "sentAtIso": { "type": "string", "maxLength": 40 },
+        "receivedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "rosterEntryId", "serviceName", "date", "unitId", "authorUid", "authorName", "editorUid", "editorName", "accumulatedMs", "marks", "rawRecordingUrl", "formattedText", "createdAt", "updatedAt"]
+    },
+    "LiveFeedbackItem": {
+      "title": "LiveFeedbackItem",
+      "description": "Real-time audio or livestream quality alert sent by an onsite or online QC listener to Console operators with Seen and Fixed acknowledgement tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "mode": { "type": "string", "enum": ["onsite", "online"] },
+        "chip": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 240 },
+        "timecodeLabel": { "type": "string", "maxLength": 40 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["sent", "seen", "fixed"] },
+        "seenAtIso": { "type": "string", "maxLength": 40 },
+        "seenByUid": { "type": "string", "maxLength": 128 },
+        "seenByName": { "type": "string", "maxLength": 100 },
+        "fixedAtIso": { "type": "string", "maxLength": 40 },
+        "fixedByUid": { "type": "string", "maxLength": 128 },
+        "fixedByName": { "type": "string", "maxLength": 100 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "serviceName", "date", "unitId", "mode", "chip", "label", "note", "timecodeLabel", "senderUid", "senderName", "status", "createdAtIso", "createdAt", "updatedAt"]
+    },
+    "RecordingPipeline": {
+      "title": "RecordingPipeline",
+      "description": "End-to-end 9-stage audio recording, editing, reassessment review loop, and publishing tracker storing external links only with full status change audit history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "unitId": { "type": "string", "enum": ["console", "maintenance-electrical", "audio-editing", "quality-control"] },
+        "stage": { "type": "string", "enum": ["recorded", "timestamps_sent", "received_by_editor", "editing", "sent_for_reassessment", "changes_requested", "final_edit", "approved", "published"] },
+        "timestampTakerUid": { "type": "string", "maxLength": 128 },
+        "timestampTakerName": { "type": "string", "maxLength": 100 },
+        "editorUid": { "type": "string", "maxLength": 128 },
+        "editorName": { "type": "string", "maxLength": 100 },
+        "reviewerRole": { "type": "string", "enum": ["audio_editing_unit_head", "quality_control", "hod", "admin"] },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 100 },
+        "timestampSessionId": { "type": "string", "maxLength": 128 },
+        "timestampsCount": { "type": "number", "minimum": 0, "maximum": 500 },
+        "rawRecordingUrl": { "type": "string", "maxLength": 500 },
+        "draftUrl": { "type": "string", "maxLength": 500 },
+        "publishedUrl": { "type": "string", "maxLength": 500 },
+        "reviewRounds": { "type": "array", "maxItems": 20 },
+        "stageEnteredAtIso": { "type": "string", "maxLength": 40 },
+        "dueAtIso": { "type": "string", "maxLength": 40 },
+        "deadlines": { "type": "object" },
+        "history": { "type": "array", "maxItems": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "serviceName", "date", "unitId", "stage", "timestampTakerUid", "timestampTakerName", "editorUid", "editorName", "reviewerRole", "timestampsCount", "rawRecordingUrl", "draftUrl", "publishedUrl", "reviewRounds", "stageEnteredAtIso", "dueAtIso", "deadlines", "history", "createdAt", "updatedAt"]
+    },
+    "PipelineSettings": {
+      "title": "PipelineSettings",
+      "description": "Global admin/HOD default target turnaround times for each stage of the Recording Pipeline.",
+      "type": "object",
+      "properties": {
+        "timestampsSendWithinHours": { "type": "number", "minimum": 1, "maximum": 168 },
+        "editorReceiveWithinHours": { "type": "number", "minimum": 1, "maximum": 168 },
+        "draftDueDaysAfterService": { "type": "number", "minimum": 1, "maximum": 30 },
+        "reviewTurnaroundHours": { "type": "number", "minimum": 1, "maximum": 168 },
+        "finalEditWithinHours": { "type": "number", "minimum": 1, "maximum": 168 },
+        "publishWithinHoursAfterApproval": { "type": "number", "minimum": 1, "maximum": 168 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["timestampsSendWithinHours", "editorReceiveWithinHours", "draftDueDaysAfterService", "reviewTurnaroundHours", "finalEditWithinHours", "publishWithinHoursAfterApproval", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -1284,6 +2326,98 @@
     "/memberVerifications/{memberCode}": {
       "schema": { "$ref": "#/entities/MemberVerification" },
       "description": "PII-free public QR verification record (name, unit, active/pending status) readable only by exact memberCode."
+    },
+    "/dutyRoles/{roleId}": {
+      "schema": { "$ref": "#/entities/DutyRole" },
+      "description": "Unit-scoped catalog of duty roles with linked SOP sections, required skills, and staffing counts."
+    },
+    "/dutySwaps/{swapId}": {
+      "schema": { "$ref": "#/entities/DutySwapRequest" },
+      "description": "Member-initiated duty swap requests approved by Unit Heads, HODs, or Admins."
+    },
+    "/rosterAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/RosterAuditLog" },
+      "description": "Immutable append-only audit log of all duty role, roster assignment, confirmation, decline, and swap actions."
+    },
+    "/checkInSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CheckInSession" },
+      "description": "Leader-managed rotating QR check-in sessions for upcoming services, setups, and rehearsals."
+    },
+    "/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Member check-in records strictly readable only by owner, own unit head, HOD, and Admin."
+    },
+    "/memberAvailability/{availId}": {
+      "schema": { "$ref": "#/entities/MemberAvailability" },
+      "description": "Member availability responses and leader-only reasons strictly isolated to owner, own unit head, HOD, and Admin."
+    },
+    "/postServiceReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PostServiceReport" },
+      "description": "Unit post-service and rehearsal reports visible to own unit head, assigned reporter, HOD, and Admin."
+    },
+    "/trainingCompetencies/{competencyId}": {
+      "schema": { "$ref": "#/entities/TrainingCompetency" },
+      "description": "Unit training competencies linked to duty roles and SOP sections."
+    },
+    "/unitTrainers/{trainerId}": {
+      "schema": { "$ref": "#/entities/UnitTrainer" },
+      "description": "Designated unit trainer authorization documents managed by leaders."
+    },
+    "/memberTrainingProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/MemberTrainingProgress" },
+      "description": "Member competency levels, notes, and sign-off requests isolated by unit and role."
+    },
+    "/shoutOuts/{shoutOutId}": {
+      "schema": { "$ref": "#/entities/ShoutOut" },
+      "description": "Unit and department recognition shout-outs with leader feature/moderation and bounded thumbs-up reactions."
+    },
+    "/actionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ActionItem" },
+      "description": "Action points for weekly review, recurring issue tracking, and reporter Done verification with strict unit scoping and anonymous author redaction."
+    },
+    "/actionItemAuthors/{itemId}": {
+      "schema": { "$ref": "#/entities/ActionItemAuthor" },
+      "description": "Strictly isolated private author mapping for anonymous action items, readable ONLY by the original author and Admin."
+    },
+    "/packingTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/PackingTemplate" },
+      "description": "Unit-scoped packing list templates with version history."
+    },
+    "/packingRuns/{runId}": {
+      "schema": { "$ref": "#/entities/PackingRun" },
+      "description": "Event-specific packing checklist runs with ticks, assignees, sign-off, and pack-down results."
+    },
+    "/packingItemLibrary/{libItemId}": {
+      "schema": { "$ref": "#/entities/PackingLibraryItem" },
+      "description": "Team-wide remembered packing item memory library for autocomplete and smart suggestions."
+    },
+    "/packingPersonalReminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/PackingPersonalReminder" },
+      "description": "Strictly private per-member personal reminders on packing items."
+    },
+    "/dutyTypes/{dutyTypeId}": {
+      "schema": { "$ref": "#/entities/DutyType" },
+      "description": "Admin and unit-head managed duty types and checklist templates (Timestamps, QC Listening, Audio Editor, Packing, and custom)."
+    },
+    "/dutyChecklistRuns/{runId}": {
+      "schema": { "$ref": "#/entities/DutyChecklistRun" },
+      "description": "Per-service member duty acknowledgement, step checklist ticks, and leader nudge records."
+    },
+    "/timestampSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TimestampSession" },
+      "description": "Live teaching error timestamps and raw recording link handoff between timestamp taker and assigned Audio Editor."
+    },
+    "/liveFeedbackItems/{feedbackId}": {
+      "schema": { "$ref": "#/entities/LiveFeedbackItem" },
+      "description": "Real-time QC Listening audio/stream feedback alerts routed to Console operators with Seen/Fixed status."
+    },
+    "/recordingPipelines/{pipelineId}": {
+      "schema": { "$ref": "#/entities/RecordingPipeline" },
+      "description": "9-stage audio recording, editing, reassessment review loop, and publishing pipelines with link-only storage and audit history."
+    },
+    "/pipelineSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PipelineSettings" },
+      "description": "Global Admin/HOD default stage turnaround targets for Recording Pipelines (docId: default)."
     }
   }
 }

@@ -16,6 +16,7 @@ import { SignInScreen } from './components/SignInScreen';
 import { BrandedSplashScreen, RouteViewSkeleton } from './components/ui';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { resolveGuardedRoute, tabToPath } from './domain/routing';
+import { subscribeToSwNavigate } from './lib/pwa';
 import type { NavTabId } from './types/synergy';
 import { DashboardView } from './views/DashboardView';
 import { LandingPageView } from './views/LandingPageView';
@@ -40,6 +41,8 @@ const loadTeamRolesView = () =>
   import('./views/TeamRolesView').then((m) => ({ default: m.TeamRolesView }));
 const loadAccountView = () =>
   import('./views/AccountView').then((m) => ({ default: m.AccountView }));
+const loadActionPointsView = () =>
+  import('./views/ActionPointsView').then((m) => ({ default: m.ActionPointsView }));
 
 const PhasePlaceholderView = lazy(loadRosterKpiView);
 const LibraryView = lazy(loadLibraryView);
@@ -48,6 +51,7 @@ const UnitsView = lazy(loadUnitsView);
 const ServiceSettingsView = lazy(loadServiceSettingsView);
 const TeamRolesView = lazy(loadTeamRolesView);
 const AccountView = lazy(loadAccountView);
+const ActionPointsView = lazy(loadActionPointsView);
 
 function SynergyAppContent() {
   const {
@@ -87,6 +91,15 @@ function SynergyAppContent() {
     });
   }, []);
 
+  // Deep-link navigation when tapping a push notification
+  useEffect(() => {
+    return subscribeToSwNavigate((url) => {
+      if (url && url.startsWith('/')) {
+        navigateToPath(url);
+      }
+    });
+  }, [navigateToPath]);
+
   const guardedRoute = useMemo(
     () => resolveGuardedRoute(pathname, profile),
     [pathname, profile],
@@ -97,12 +110,12 @@ function SynergyAppContent() {
   useEffect(() => {
     if (!authReady || (loading && !profile) || authTransitioning) return;
     if (typeof window === 'undefined') return;
-    if (window.location.pathname !== guardedRoute.canonicalPath) {
+    if (pathname !== guardedRoute.canonicalPath) {
       const search = window.location.search;
       window.history.replaceState({}, '', `${guardedRoute.canonicalPath}${search}`);
       setPathname(guardedRoute.canonicalPath);
     }
-  }, [authReady, authTransitioning, guardedRoute.canonicalPath, loading, profile]);
+  }, [authReady, authTransitioning, guardedRoute.canonicalPath, loading, pathname, profile]);
 
   // Prefetch likely next pages (Roster, SOPs, Profile, Units) right after Dashboard loads
   useEffect(() => {
@@ -112,6 +125,7 @@ function SynergyAppContent() {
       void loadLibraryView();
       void loadAccountView();
       void loadUnitsView();
+      void loadActionPointsView();
     }, 120);
     return () => window.clearTimeout(timer);
   }, [authReady, guardedRoute.kind]);
@@ -228,6 +242,7 @@ function SynergyAppContent() {
                   onOpenSync={() => setSyncOpen(true)}
                 />
               )}
+              {activeTab === 'actions' && <ActionPointsView />}
               {activeTab === 'admin' && <AdminPanelView onNavigate={handleSelectTab} />}
               {activeTab === 'units' && <UnitsView />}
               {activeTab === 'rosters' && (

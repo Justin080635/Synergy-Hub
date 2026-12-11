@@ -37,8 +37,19 @@ test('every collection in firebase-blueprint.json has a dedicated match block in
     'match /leaderMemberNotes/{noteId}',
     'match /notifications/{notificationId}',
     'match /memberVerifications/{memberCode}',
+    'match /dutyRoles/{roleId}',
+    'match /dutySwaps/{swapId}',
+    'match /rosterAuditLogs/{logId}',
+    'match /checkInSessions/{sessionId}',
+    'match /attendanceRecords/{recordId}',
+    'match /memberAvailability/{availId}',
+    'match /postServiceReports/{reportId}',
+    'match /trainingCompetencies/{competencyId}',
+    'match /unitTrainers/{trainerId}',
+    'match /memberTrainingProgress/{progressId}',
+    'match /shoutOuts/{shoutOutId}',
   ];
-  assert.equal(Object.keys(blueprint.firestore).length, 20);
+  assert.equal(Object.keys(blueprint.firestore).length, 31);
   for (const matchDecl of expectedMatches) {
     assert.ok(rulesText.includes(matchDecl), `Missing rules block: ${matchDecl}`);
   }
@@ -224,4 +235,154 @@ test('MemberDetails split collection enforces owner-only for members, own-unit f
   assert.equal(blueprint.entities.UserProfile.properties.hobbies, undefined);
   assert.equal(blueprint.entities.UserProfile.properties.skills, undefined);
 });
+
+test('Dirty Dozen #26: FCM push device tokens stay isolated in /users/{userId}/private/info and bounded <= 10', () => {
+  const privateBlock = rulesText.slice(
+    rulesText.indexOf('match /private/{docId}'),
+    rulesText.indexOf('match /memberDetails/{userId}'),
+  );
+  assert.ok(rulesText.includes('function isValidFcmTokens(items)'));
+  assert.ok(rulesText.includes('items.size() <= 10'));
+  assert.ok(privateBlock.includes("'fcmTokens'"));
+  assert.ok(privateBlock.includes('(isOwner(userId) || isAdmin())'));
+  assert.equal(blueprint.entities.UserProfile.properties.fcmTokens, undefined);
+  assert.ok(blueprint.entities.UserPrivateInfo.properties.fcmTokens);
+});
+
+test('Dirty Dozen #27-30: enforces dutyRoles unit isolation, Tier 3 member confirm/decline, dutySwaps terminal locking, and immutable rosterAuditLogs', () => {
+  // Duty roles scoped to own unit for unit_head
+  const dutyRolesBlock = rulesText.slice(
+    rulesText.indexOf('match /dutyRoles/{roleId}'),
+    rulesText.indexOf('match /dutySwaps/{swapId}'),
+  );
+  assert.ok(dutyRolesBlock.includes('isUnitHeadOf(incoming().unitId)'));
+  assert.ok(dutyRolesBlock.includes('isUnitHeadOf(existing().unitId)'));
+  assert.ok(dutyRolesBlock.includes('isConfirmedInUnit(resource.data.unitId)'));
+  assert.ok(rulesText.includes('function isValidDutyRole(data, roleId)'));
+
+  // RosterEntries Tier 3 allows assigned member ONLY confirmationStatus, declineReason, respondedAt, updatedAt
+  const rosterBlock = rulesText.slice(
+    rulesText.indexOf('match /rosterEntries/{entryId}'),
+    rulesText.indexOf('match /sops/{sopId}'),
+  );
+  assert.ok(rosterBlock.includes('existing().assignedUserId == request.auth.uid'));
+  assert.ok(
+    rosterBlock.includes(
+      "'confirmationStatus', 'declineReason', 'respondedAt', 'updatedAt'",
+    ),
+  );
+
+  // DutySwaps terminal state locking + one-tap Unit Head approval
+  const swapsBlock = rulesText.slice(
+    rulesText.indexOf('match /dutySwaps/{swapId}'),
+    rulesText.indexOf('match /rosterAuditLogs/{logId}'),
+  );
+  assert.ok(swapsBlock.includes("existing().status == 'pending' || isAdmin()"));
+  assert.ok(swapsBlock.includes("incoming().status in ['approved', 'rejected']"));
+  assert.ok(swapsBlock.includes("incoming().status == 'cancelled'"));
+  assert.ok(swapsBlock.includes('isUnitHeadOf(existing().unitId)'));
+
+  // RosterAuditLogs strictly append-only (no update/delete)
+  const auditBlock = rulesText.slice(
+    rulesText.indexOf('match /rosterAuditLogs/{logId}'),
+    rulesText.indexOf('match /checkInSessions/{sessionId}'),
+  );
+  assert.ok(auditBlock.includes('allow update: if false;'));
+  assert.ok(auditBlock.includes('allow delete: if false;'));
+  assert.ok(auditBlock.includes('incoming().actorUid == request.auth.uid'));
+});
+
+test('Dirty Dozen #31-35: enforces strict attendance privacy, event_qr self-check-in guard, leader-only availability reasons, and post-service report isolation', () => {
+  // CheckInSessions: leaders manage within scope
+  const sessionBlock = rulesText.slice(
+    rulesText.indexOf('match /checkInSessions/{sessionId}'),
+    rulesText.indexOf('match /attendanceRecords/{recordId}'),
+  );
+  assert.ok(sessionBlock.includes('isValidCheckInSession(incoming(), sessionId)'));
+  assert.ok(sessionBlock.includes('incoming().unitScope == currentUserDoc().unitId'));
+
+  // AttendanceRecords: members read ONLY own userId; self-check-in strictly method == event_qr
+  const attendanceBlock = rulesText.slice(
+    rulesText.indexOf('match /attendanceRecords/{recordId}'),
+    rulesText.indexOf('match /memberAvailability/{availId}'),
+  );
+  assert.ok(attendanceBlock.includes('existing().userId == request.auth.uid'));
+  assert.ok(attendanceBlock.includes('resource.data.userId == request.auth.uid'));
+  assert.ok(attendanceBlock.includes("incoming().method == 'event_qr'"));
+  assert.ok(attendanceBlock.includes('isUnitHeadOf(resource.data.unitId)'));
+  assert.ok(attendanceBlock.includes('allow update: if false;'));
+
+  // MemberAvailability: members read/write ONLY own userId (reasons strictly hidden from peers)
+  const availabilityBlock = rulesText.slice(
+    rulesText.indexOf('match /memberAvailability/{availId}'),
+    rulesText.indexOf('match /postServiceReports/{reportId}'),
+  );
+  assert.ok(availabilityBlock.includes('existing().userId == request.auth.uid'));
+  assert.ok(availabilityBlock.includes('resource.data.userId == request.auth.uid'));
+  assert.ok(availabilityBlock.includes('isUnitHeadOf(existing().unitId)'));
+  assert.ok(availabilityBlock.includes('isUnitHeadOf(resource.data.unitId)'));
+  assert.ok(!availabilityBlock.includes('isConfirmedInUnit'));
+
+  // PostServiceReports: Admin, HOD, own-unit unit_head, or assigned reporter only
+  const reportsBlock = rulesText.slice(
+    rulesText.indexOf('match /postServiceReports/{reportId}'),
+    rulesText.indexOf('match /trainingCompetencies/{competencyId}'),
+  );
+  assert.ok(reportsBlock.includes('isValidPostServiceReport(incoming(), reportId)'));
+  assert.ok(reportsBlock.includes('isUnitHeadOf(resource.data.unitId)'));
+  assert.ok(reportsBlock.includes('existing().assignedReporterUserId == request.auth.uid'));
+  assert.ok(reportsBlock.includes('incoming().assignedReporterUserId == request.auth.uid'));
+});
+
+test('Dirty Dozen #36-40: enforces training anti-self-promotion, unit trainer isolation, and shout-out feature/delete/reaction guards', () => {
+  // TrainingCompetencies: unit_head scoped to own unit
+  const compBlock = rulesText.slice(
+    rulesText.indexOf('match /trainingCompetencies/{competencyId}'),
+    rulesText.indexOf('match /unitTrainers/{trainerId}'),
+  );
+  assert.ok(compBlock.includes('isValidTrainingCompetency(incoming(), competencyId)'));
+  assert.ok(compBlock.includes('isUnitHeadOf(incoming().unitId)'));
+  assert.ok(compBlock.includes('isConfirmedInUnit(resource.data.unitId)'));
+
+  // MemberTrainingProgress: anti-self-promotion + own-only reads for regular members
+  const progressBlock = rulesText.slice(
+    rulesText.indexOf('match /memberTrainingProgress/{progressId}'),
+    rulesText.indexOf('match /shoutOuts/{shoutOutId}'),
+  );
+  assert.ok(progressBlock.includes('isValidMemberTrainingProgress(incoming(), progressId)'));
+  assert.ok(progressBlock.includes("incoming().level == 'learning'"));
+  assert.ok(progressBlock.includes('incoming().level == existing().level'));
+  assert.ok(
+    progressBlock.includes(
+      "'signOffRequested', 'signOffRequestedAt', 'signOffRequestNote', 'updatedAt'",
+    ),
+  );
+  assert.ok(progressBlock.includes('isDesignatedTrainerOf(existing().unitId) && existing().userId != request.auth.uid'));
+  assert.ok(progressBlock.includes('resource.data.userId == request.auth.uid'));
+
+  // ShoutOuts: members cannot feature/delete/spoof reactions; bounded likedByUserIds <= 200
+  const shoutBlock = rulesText.slice(rulesText.indexOf('match /shoutOuts/{shoutOutId}'));
+  assert.ok(rulesText.includes('data.likedByUserIds.size() <= 200'));
+  assert.ok(shoutBlock.includes('incoming().featured == false'));
+  assert.ok(shoutBlock.includes("'featured', 'featuredBy', 'updatedAt'"));
+  assert.ok(shoutBlock.includes("'likedByUserIds', 'updatedAt'"));
+  assert.ok(shoutBlock.includes('incoming().likedByUserIds.hasAll(existing().likedByUserIds)'));
+  assert.ok(shoutBlock.includes('isUnitHeadOf(existing().unitId)'));
+  assert.ok(blueprint.entities.TrainingCompetency);
+  assert.ok(blueprint.entities.MemberTrainingProgress);
+  assert.ok(blueprint.entities.ShoutOut);
+
+  // Notifications: confirmed members can emit targeted single-recipient shout-out notification only (never broadcast all/unit announcements)
+  const notifBlock = rulesText.slice(
+    rulesText.indexOf('match /notifications/{notificationId}'),
+    rulesText.indexOf('match /memberVerifications/{memberCode}'),
+  );
+  assert.ok(notifBlock.includes("incoming().category == 'announcement'"));
+  assert.ok(notifBlock.includes("incoming().audience == 'user'"));
+  assert.ok(notifBlock.includes('incoming().recipientUserId != request.auth.uid'));
+});
+
+
+
+
 

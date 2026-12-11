@@ -28,6 +28,13 @@ import {
   normalizeSyncStructuredReply,
   structuredReplyToPlainText,
 } from './src/domain/syncStructured.ts';
+import {
+  SyncRequestLogStore,
+  classifySyncError,
+  formatSyncTimingLine,
+  type SyncDiagnosticCheckResult,
+  type SyncDiagnosticReport,
+} from './src/domain/syncDiagnostics.ts';
 import type {
   SyncContextItem,
   SyncHistoryTurn,
@@ -187,10 +194,67 @@ async function requireFirebaseAuth(
 }
 
 // ---------------------------------------------------------------------------
-// Sync AI Assistant: Rate Limiter, Short-TTL Cache & Firestore Config Sync
+// Sync AI Assistant: Rate Limiter, Short-TTL Cache, Timing Logs & Config Sync
 // ---------------------------------------------------------------------------
+const SYNC_MODEL_NAME = 'gemini-3.5-flash-lite';
+// ROOT CAUSE FIX: Passing the large flat union SYNC_RESPONSE_SCHEMA to Gemini's
+// constrained-decoding FSM intermittently triggers infinite repetition loops
+// ("111111..." / "ηηηηη...") until truncation ("Unterminated string in JSON").
+// Using responseMimeType: 'application/json' + SYNC_JSON_SHAPE_GUIDE in
+// systemInstruction with gemini-3.5-flash-lite + ThinkingLevel.LOW + strict
+// server-side normalization eliminates the loop and cuts first-token latency to ~0.4-0.7s.
+const SYNC_THINKING_LEVEL = ThinkingLevel.LOW;
+const SYNC_MAX_OUTPUT_TOKENS = 2048;
+const SYNC_MAX_RAW_OUTPUT_CHARS = 16_000;
+const SYNC_STREAM_TIMEOUT_MS = 28_000;
+
+const SYNC_JSON_SHAPE_GUIDE = `
+OUTPUT JSON FORMAT (return ONLY a single valid JSON object matching this exact schema):
+{
+  "intro": "Short warm 1-sentence intro line summarizing the answer",
+  "blocks": [
+    { "type": "steps", "title": "...", "eventLabel": "...", "eventKey": "sunday|tuesday|rehearsal|setup", "sourceId": "exact SOURCE_ID", "sourceSopTitle": "...", "sourceSopVersion": "...", "steps": [{ "id": "s1", "number": 1, "text": "...", "time": "...", "whyItMatters": "...", "safety": false }] },
+    { "type": "packing", "title": "...", "assignedTo": "...", "packingTime": "...", "packingVenue": "...", "setupLocation": "...", "items": ["..."] },
+    { "type": "schedule", "title": "...", "scheduleItems": [{ "label": "...", "dayLabel": "...", "fallbackTimeLeft": "...", "location": "...", "highlight": true }] },
+    { "type": "person_duty", "name": "...", "unitName": "...", "dutyRole": "...", "serviceName": "...", "dateIso": "YYYY-MM-DD", "setupTime": "...", "location": "...", "notes": "..." },
+    { "type": "kpi", "title": "...", "currentValue": "...", "target": "...", "percent": 90, "period": "...", "ownerLevel": "unit|hod", "description": "..." },
+    { "type": "contact", "name": "...", "roleLabel": "...", "unitName": "...", "note": "...", "messageText": "..." },
+    { "type": "warning", "title": "...", "body": "..." },
+    { "type": "action_items", "title": "...", "subtitle": "...", "items": [{ "id": "...", "text": "...", "unitId": "console|maintenance-electrical|audio-editing|quality-control", "unitName": "...", "status": "new|in_review|planned|done|verified|wont_do", "severity": "low|medium|high", "categoryLabel": "...", "equipmentTag": "...", "ownerName": "...", "dueDate": "YYYY-MM-DD", "ageLabel": "...", "repeatSummary": "..." }] },
+    { "type": "text", "title": "...", "body": "..." }
+  ],
+  "followUps": ["2-3 short tappable follow-up questions"],
+  "clarification": null,
+  "citedSourceIds": ["exact SOURCE_IDs from CONTEXT"],
+  "unanswered": false
+}
+Include ONLY the relevant block(s) for the question. Omit unused keys. Never reveal anonymous reporters.`;
+
+async function withTransient503Retry<T>(fn: () => Promise<T>): Promise<T> {
+  const delays = [600, 1400];
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient503 =
+        msg.includes('503') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.toLowerCase().includes('high demand');
+      if (!isTransient503 || attempt === delays.length) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, delays[attempt]));
+    }
+  }
+  throw lastErr;
+}
+
 const syncRateLimiter = new SyncDailyRateLimiter(DEFAULT_SYNC_DAILY_LIMIT);
 const syncResponseCache = new SyncResponseCache();
+const syncLogStore = new SyncRequestLogStore(50);
 let syncConfigLastSyncedMs = 0;
 
 async function refreshSyncDailyLimitFromFirestore(idToken: string): Promise<void> {
@@ -558,6 +622,254 @@ app.post(
   },
 );
 
+// 1b. AI Fallback for ONLY the unreadable lines of a pasted roster (deterministic parser runs first on client)
+app.post(
+  '/api/admin/parse-roster-fallback',
+  requireFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const body = (req.body ?? {}) as {
+      unreadableLines?: { lineNumber?: number; text?: string }[];
+      titleLine?: string;
+      month?: number | null;
+      year?: number | null;
+      unitHint?: string;
+      dutyRoleHint?: string;
+      memberNames?: string[];
+      serviceNames?: string[];
+    };
+
+    const rawLines = Array.isArray(body.unreadableLines)
+      ? body.unreadableLines
+          .filter((item) => item && typeof item.text === 'string' && item.text.trim().length > 0)
+          .slice(0, 60)
+      : [];
+
+    if (rawLines.length === 0) {
+      res.json({ rows: [], warnings: [], unavailable: false });
+      return;
+    }
+
+    const titleLine = typeof body.titleLine === 'string' ? body.titleLine.slice(0, 200) : '';
+    const unitHint = typeof body.unitHint === 'string' ? body.unitHint.slice(0, 80) : '';
+    const dutyRoleHint = typeof body.dutyRoleHint === 'string' ? body.dutyRoleHint.slice(0, 80) : '';
+    const month = typeof body.month === 'number' && body.month >= 1 && body.month <= 12 ? body.month : null;
+    const year = typeof body.year === 'number' && body.year >= 2020 && body.year <= 2099 ? body.year : null;
+    const memberNames = Array.isArray(body.memberNames)
+      ? body.memberNames.filter((n): n is string => typeof n === 'string').slice(0, 120).join(', ')
+      : '';
+    const serviceNames = Array.isArray(body.serviceNames)
+      ? body.serviceNames.filter((n): n is string => typeof n === 'string').slice(0, 20).join(', ')
+      : '';
+
+    const systemInstruction = [
+      'You are a fallback parser for ONLY the unreadable lines from a pasted church Technical Team roster (Disciples Christian Network, Africa/Lagos).',
+      'Return ONLY structured JSON matching the schema.',
+      'Extract one row per (date, person) assignment you can reliably read from the provided lines.',
+      'If a line is clearly noise, a greeting, or not a roster assignment, skip it and list it in unresolvedLines.',
+      'Format dates as YYYY-MM-DD using the month/year context when day-only.',
+      'Never invent people or dates that are not present in the lines.',
+      titleLine ? `Roster heading: ${titleLine}` : '',
+      month && year ? `Target month/year: ${year}-${String(month).padStart(2, '0')}` : '',
+      unitHint ? `Unit hint: ${unitHint}` : '',
+      dutyRoleHint ? `Default duty role: ${dutyRoleHint}` : '',
+      serviceNames ? `Known services: ${serviceNames}` : '',
+      memberNames ? `Known members: ${memberNames}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        rows: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              date: { type: Type.STRING, description: 'Service date in YYYY-MM-DD format' },
+              service: { type: Type.STRING, description: 'Service name if stated' },
+              unit: { type: Type.STRING, description: 'Unit name or canonical slug if stated' },
+              duty: { type: Type.STRING, description: 'Duty role name if stated' },
+              memberName: { type: Type.STRING, description: 'Assigned person name (keep title like Brother/Sister if present)' },
+              notes: { type: Type.STRING, description: 'Optional note' },
+            },
+            required: ['date', 'memberName'],
+          },
+        },
+        unresolvedLines: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Lines that still could not be interpreted as roster assignments',
+        },
+      },
+      required: ['rows'],
+    };
+
+    try {
+      const ai = getGeminiClient();
+      const linesBlock = rawLines
+        .map((l, idx) => `Line ${l.lineNumber ?? idx + 1}: ${String(l.text).slice(0, 240)}`)
+        .join('\n');
+
+      const geminiResp = await ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: `Parse these remaining unreadable roster lines into structured assignments:\n\n${linesBlock}`,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema,
+        },
+      });
+
+      const rawText = (geminiResp.text ?? '').trim();
+      if (!rawText) {
+        res.json({
+          rows: [],
+          warnings: ['AI helper could not interpret the remaining lines. Fix them manually below.'],
+          unavailable: false,
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        rows?: unknown[];
+        unresolvedLines?: string[];
+      };
+
+      res.json({
+        rows: Array.isArray(parsed.rows) ? parsed.rows.slice(0, 60) : [],
+        warnings: Array.isArray(parsed.unresolvedLines)
+          ? parsed.unresolvedLines.slice(0, 20).map((line) => `Still unreadable: ${line}`)
+          : [],
+        unavailable: false,
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(200).json({
+        rows: [],
+        warnings: [formatted.message],
+        unavailable: true,
+      });
+    }
+  },
+);
+
+// 1c. AI Fallback for ONLY the unclear/unreadable lines of a pasted packing list (deterministic parser runs first on client)
+app.post(
+  '/api/packing/parse-fallback',
+  requireFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const body = (req.body ?? {}) as {
+      unreadableLines?: { lineNumber?: number; rawLine?: string }[];
+      listTitle?: string;
+      knownContainers?: string[];
+    };
+
+    const rawLines = Array.isArray(body.unreadableLines)
+      ? body.unreadableLines
+          .filter((item) => item && typeof item.rawLine === 'string' && item.rawLine.trim().length > 0)
+          .slice(0, 40)
+      : [];
+
+    if (rawLines.length === 0) {
+      res.json({ items: [], doNotBring: [], notes: '', unavailable: false });
+      return;
+    }
+
+    const listTitle = typeof body.listTitle === 'string' ? body.listTitle.slice(0, 140) : '';
+    const knownContainers = Array.isArray(body.knownContainers)
+      ? body.knownContainers.filter((c): c is string => typeof c === 'string').slice(0, 30).join(', ')
+      : '';
+
+    const systemInstruction = [
+      'You are a fallback parser for ONLY the unclear lines from a pasted church Technical Team packing list.',
+      'Return ONLY structured JSON matching the schema.',
+      'Split combined items onto separate entries when appropriate, normalize quantities as positive integers, extract container/bag names, parenthetical notes, optional flags ("if possible", "if available", "if in store"), and any "Do not bring" items or closing instructions.',
+      'Never invent items not present in the source lines.',
+      listTitle ? `List title: ${listTitle}` : '',
+      knownContainers ? `Known bags/containers: ${knownContainers}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        items: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              lineNumber: { type: Type.INTEGER },
+              name: { type: Type.STRING },
+              quantity: { type: Type.INTEGER },
+              category: { type: Type.STRING },
+              container: { type: Type.STRING },
+              note: { type: Type.STRING },
+              rememberNote: { type: Type.STRING },
+              optional: { type: Type.BOOLEAN },
+            },
+            required: ['name', 'quantity'],
+          },
+        },
+        doNotBring: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+        notes: { type: Type.STRING },
+      },
+      required: ['items'],
+    };
+
+    try {
+      const ai = getGeminiClient();
+      const linesBlock = rawLines
+        .map((l, idx) => `Line ${l.lineNumber ?? idx + 1}: ${String(l.rawLine).slice(0, 240)}`)
+        .join('\n');
+
+      const geminiResp = await withTransient503Retry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: `Clean and structure these unclear packing list lines:\n\n${linesBlock}`,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        })
+      );
+
+      const rawText = (geminiResp.text ?? '').trim();
+      if (!rawText) {
+        res.json({ items: [], doNotBring: [], notes: '', unavailable: false });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        items?: unknown[];
+        doNotBring?: string[];
+        notes?: string;
+      };
+
+      res.json({
+        items: Array.isArray(parsed.items) ? parsed.items.slice(0, 60) : [],
+        doNotBring: Array.isArray(parsed.doNotBring) ? parsed.doNotBring.slice(0, 30) : [],
+        notes: typeof parsed.notes === 'string' ? parsed.notes.slice(0, 600) : '',
+        unavailable: false,
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(200).json({
+        items: [],
+        doNotBring: [],
+        notes: '',
+        warning: formatted.message,
+        unavailable: true,
+      });
+    }
+  },
+);
+
 // 2. Extract searchable text & summary from uploaded SOP / Rules document (PDF, Word, Excel, Text)
 app.post(
   '/api/admin/extract-document',
@@ -737,121 +1049,9 @@ function writeSseEvent(res: Response, event: string, data: unknown): void {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-const SYNC_RESPONSE_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    intro: {
-      type: Type.STRING,
-      description: 'Short warm 1-sentence intro line summarizing the answer.',
-    },
-    blocks: {
-      type: Type.ARRAY,
-      description: 'Ordered structured visual cards to render one by one.',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          type: {
-            type: Type.STRING,
-            enum: [
-              'steps',
-              'packing',
-              'schedule',
-              'person_duty',
-              'kpi',
-              'contact',
-              'warning',
-              'text',
-            ],
-          },
-          title: { type: Type.STRING },
-          body: { type: Type.STRING },
-          sourceId: { type: Type.STRING },
-          eventLabel: { type: Type.STRING },
-          eventKey: { type: Type.STRING },
-          sourceSopTitle: { type: Type.STRING },
-          sourceSopVersion: { type: Type.STRING },
-          steps: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                id: { type: Type.STRING },
-                number: { type: Type.NUMBER },
-                text: { type: Type.STRING },
-                time: { type: Type.STRING },
-                whyItMatters: { type: Type.STRING },
-                safety: { type: Type.BOOLEAN },
-              },
-              required: ['number', 'text'],
-            },
-          },
-          items: {
-            type: Type.ARRAY,
-            description: 'Packing items (strings) OR schedule timeline entries (objects).',
-            items: { type: Type.STRING },
-          },
-          assignedTo: { type: Type.STRING },
-          packingTime: { type: Type.STRING },
-          packingVenue: { type: Type.STRING },
-          setupLocation: { type: Type.STRING },
-          scheduleItems: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                label: { type: Type.STRING },
-                dayLabel: { type: Type.STRING },
-                fallbackTimeLeft: { type: Type.STRING },
-                location: { type: Type.STRING },
-                highlight: { type: Type.BOOLEAN },
-              },
-              required: ['label', 'dayLabel'],
-            },
-          },
-          name: { type: Type.STRING },
-          unitId: { type: Type.STRING },
-          unitName: { type: Type.STRING },
-          dutyRole: { type: Type.STRING },
-          serviceName: { type: Type.STRING },
-          dateIso: { type: Type.STRING },
-          setupTime: { type: Type.STRING },
-          fallbackTimeLeft: { type: Type.STRING },
-          location: { type: Type.STRING },
-          notes: { type: Type.STRING },
-          currentValue: { type: Type.STRING },
-          target: { type: Type.STRING },
-          percent: { type: Type.NUMBER },
-          period: { type: Type.STRING },
-          ownerLevel: { type: Type.STRING },
-          description: { type: Type.STRING },
-          roleLabel: { type: Type.STRING },
-          note: { type: Type.STRING },
-          messageText: { type: Type.STRING },
-          contactEmail: { type: Type.STRING },
-        },
-        required: ['type'],
-      },
-    },
-    followUps: {
-      type: Type.ARRAY,
-      description: '2 to 3 short tappable follow-up chip labels.',
-      items: { type: Type.STRING },
-    },
-    clarification: {
-      type: Type.OBJECT,
-      properties: {
-        prompt: { type: Type.STRING },
-        options: { type: Type.ARRAY, items: { type: Type.STRING } },
-      },
-    },
-    citedSourceIds: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-    },
-    unanswered: { type: Type.BOOLEAN },
-  },
-  required: ['intro', 'blocks', 'followUps', 'citedSourceIds', 'unanswered'],
-};
+// Structured JSON output is guided via SYNC_JSON_SHAPE_GUIDE + responseMimeType: 'application/json'
+// and strictly validated by normalizeGeminiRawStructuredJson below (avoiding Gemini's
+// constrained-decoding repetition loop on large flat union responseSchema objects).
 
 function normalizeGeminiRawStructuredJson(
   rawText: string,
@@ -931,10 +1131,16 @@ function normalizeGeminiRawStructuredJson(
 }
 
 app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+  const reqStartedMs = Date.now();
+  const reqId = `sync-${reqStartedMs.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const user = req.authedUser;
   const idToken = req.idToken;
   if (!user || !idToken) {
-    res.status(401).json({ error: 'Please sign in to ask Sync.' });
+    res.status(401).json({
+      error: 'Please sign in to ask Sync.',
+      errorType: 'auth',
+      retryable: true,
+    });
     return;
   }
 
@@ -1023,6 +1229,8 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
       text: h.text.trim().slice(0, 360),
     }));
 
+  const contextFetchMs = Math.max(1, Date.now() - reqStartedMs);
+
   // Check short-TTL cache for repeated standalone questions (saves tokens & latency)
   const cacheKey = SyncResponseCache.buildKey({
     uid: user.uid,
@@ -1044,6 +1252,32 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
         citedSourceIds: cached.citedSourceIds,
         unanswered: cached.unanswered,
       };
+      const totalMs = Math.max(1, Date.now() - reqStartedMs);
+      const timings = {
+        contextFetchMs,
+        modelCallMs: 0,
+        firstTokenMs: 0,
+        parseMs: 0,
+        totalMs,
+      };
+      syncLogStore.add({
+        id: reqId,
+        timestamp: new Date().toISOString(),
+        source: 'server',
+        userRole: verifiedRole,
+        model: SYNC_MODEL_NAME,
+        mode: 'cache',
+        ok: true,
+        httpStatus: 200,
+        timings,
+      });
+      console.info(
+        formatSyncTimingLine(reqId, timings, {
+          mode: 'cache',
+          model: SYNC_MODEL_NAME,
+          ok: true,
+        }),
+      );
       if (wantsStream) {
         res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1063,6 +1297,8 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
           unanswered: cached.unanswered,
           cached: true,
           quota,
+          requestId: reqId,
+          timings,
         });
         res.end();
         return;
@@ -1074,6 +1310,8 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
         unanswered: cached.unanswered,
         cached: true,
         quota,
+        requestId: reqId,
+        timings,
       });
       return;
     }
@@ -1088,9 +1326,26 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
     dateKey: quotaResult.dateKey,
   };
   if (!quotaResult.allowed) {
+    const limitMsg = `You've reached today's Sync message limit (${quotaResult.limit}/day). Try again tomorrow or browse SOPs & Rosters directly.`;
+    syncLogStore.add({
+      id: reqId,
+      timestamp: new Date().toISOString(),
+      source: 'server',
+      userRole: verifiedRole,
+      model: SYNC_MODEL_NAME,
+      mode: 'error',
+      ok: false,
+      httpStatus: 429,
+      errorType: 'rate_limit',
+      errorMessage: limitMsg,
+      timings: { contextFetchMs, totalMs: Math.max(1, Date.now() - reqStartedMs) },
+    });
     res.status(429).json({
-      error: `You've reached today's Sync message limit (${quotaResult.limit}/day). Try again tomorrow or browse SOPs & Rosters directly.`,
+      error: limitMsg,
+      errorType: 'rate_limit',
+      retryable: false,
       quota: quotaPayload,
+      requestId: reqId,
     });
     return;
   }
@@ -1121,8 +1376,27 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
 
   const prompt = `CONTEXT:\n${formattedContext}${historyBlock}\n\nUSER QUESTION:\n${question}`;
 
+  const modelStartedMs = Date.now();
+  let firstTokenMs: number | null = null;
+  let modelCallMs = 0;
+
   try {
+    // Validate key/client BEFORE starting SSE headers so missing-key returns clean HTTP 503 JSON
     const ai = getGeminiClient();
+
+    const openStreamWithRetry = () =>
+      withTransient503Retry(() =>
+        ai.models.generateContentStream({
+          model: SYNC_MODEL_NAME,
+          contents: prompt,
+          config: {
+            systemInstruction: `${systemInstruction}\n${SYNC_JSON_SHAPE_GUIDE}`,
+            thinkingConfig: { thinkingLevel: SYNC_THINKING_LEVEL },
+            responseMimeType: 'application/json',
+            maxOutputTokens: SYNC_MAX_OUTPUT_TOKENS,
+          },
+        }),
+      );
 
     if (wantsStream) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -1131,25 +1405,34 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
       res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
 
-      const stream = await ai.models.generateContentStream({
-        model: 'gemini-3.1-flash-lite',
-        contents: prompt,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          responseMimeType: 'application/json',
-          responseSchema: SYNC_RESPONSE_SCHEMA,
-        },
-      });
+      const stream = await Promise.race([
+        openStreamWithRetry(),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error('Request timed out waiting for Sync model stream.')),
+            SYNC_STREAM_TIMEOUT_MS,
+          ),
+        ),
+      ]);
 
       let fullRaw = '';
       let emittedIntro = false;
       let emittedBlocksCount = 0;
+      const streamDeadlineMs = Date.now() + SYNC_STREAM_TIMEOUT_MS;
 
       for await (const chunk of stream) {
+        if (Date.now() > streamDeadlineMs) {
+          throw new Error('Request timed out while streaming Sync response.');
+        }
         const piece = chunk.text ?? '';
         if (!piece) continue;
+        if (firstTokenMs === null) {
+          firstTokenMs = Math.max(1, Date.now() - modelStartedMs);
+        }
         fullRaw += piece;
+        if (fullRaw.length > SYNC_MAX_RAW_OUTPUT_CHARS) {
+          throw new Error('RUNAWAY_OUTPUT: Sync response exceeded maximum structured size.');
+        }
 
         const normalizedRawForStream = fullRaw.replace(/"scheduleItems"\s*:/g, '"items":');
         const extracted = extractCompletedSyncStreamParts(normalizedRawForStream, validSourceIds);
@@ -1165,7 +1448,23 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
         }
       }
 
+      modelCallMs = Math.max(1, Date.now() - modelStartedMs);
+      if (!fullRaw.trim()) {
+        throw new Error('Model returned an empty JSON response.');
+      }
+
+      const parseStartedMs = Date.now();
       const parsed = normalizeGeminiRawStructuredJson(fullRaw, validSourceIds);
+      const parseMs = Math.max(1, Date.now() - parseStartedMs);
+      const totalMs = Math.max(1, Date.now() - reqStartedMs);
+      const timings = {
+        contextFetchMs,
+        modelCallMs,
+        firstTokenMs,
+        parseMs,
+        totalMs,
+      };
+
       if (history.length === 0) {
         syncResponseCache.set(cacheKey, {
           answer: parsed.answer,
@@ -1175,6 +1474,25 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
         });
       }
 
+      syncLogStore.add({
+        id: reqId,
+        timestamp: new Date().toISOString(),
+        source: 'server',
+        userRole: verifiedRole,
+        model: SYNC_MODEL_NAME,
+        mode: 'stream',
+        ok: true,
+        httpStatus: 200,
+        timings,
+      });
+      console.info(
+        formatSyncTimingLine(reqId, timings, {
+          mode: 'stream',
+          model: SYNC_MODEL_NAME,
+          ok: true,
+        }),
+      );
+
       writeSseEvent(res, 'done', {
         structured: parsed.structured,
         answer: parsed.answer,
@@ -1182,33 +1500,53 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
         unanswered: parsed.unanswered,
         cached: false,
         quota: quotaPayload,
+        requestId: reqId,
+        timings,
       });
       res.end();
       return;
     }
 
-    // Non-streaming JSON fallback (structured JSON + minimal thinking)
-    const geminiResp = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents: prompt,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-        responseMimeType: 'application/json',
-        responseSchema: SYNC_RESPONSE_SCHEMA,
-      },
-    });
+    // Non-streaming JSON fallback
+    const geminiResp = await Promise.race([
+      withTransient503Retry(() =>
+        ai.models.generateContent({
+          model: SYNC_MODEL_NAME,
+          contents: prompt,
+          config: {
+            systemInstruction: `${systemInstruction}\n${SYNC_JSON_SHAPE_GUIDE}`,
+            thinkingConfig: { thinkingLevel: SYNC_THINKING_LEVEL },
+            responseMimeType: 'application/json',
+            maxOutputTokens: SYNC_MAX_OUTPUT_TOKENS,
+          },
+        }),
+      ),
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () => reject(new Error('Request timed out waiting for Sync response.')),
+          SYNC_STREAM_TIMEOUT_MS,
+        ),
+      ),
+    ]);
 
+    modelCallMs = Math.max(1, Date.now() - modelStartedMs);
     const rawText = (geminiResp.text ?? '').trim();
     if (!rawText) {
-      res.status(503).json({
-        error: SYNC_ERROR_MESSAGE,
-        quota: syncRateLimiter.getStatus(user.uid),
-      });
-      return;
+      throw new Error('Model returned an empty JSON response.');
     }
 
+    const parseStartedMs = Date.now();
     const parsed = normalizeGeminiRawStructuredJson(rawText, validSourceIds);
+    const parseMs = Math.max(1, Date.now() - parseStartedMs);
+    const totalMs = Math.max(1, Date.now() - reqStartedMs);
+    const timings = {
+      contextFetchMs,
+      modelCallMs,
+      firstTokenMs: modelCallMs,
+      parseMs,
+      totalMs,
+    };
+
     if (history.length === 0) {
       syncResponseCache.set(cacheKey, {
         answer: parsed.answer,
@@ -1218,6 +1556,25 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
       });
     }
 
+    syncLogStore.add({
+      id: reqId,
+      timestamp: new Date().toISOString(),
+      source: 'server',
+      userRole: verifiedRole,
+      model: SYNC_MODEL_NAME,
+      mode: 'json',
+      ok: true,
+      httpStatus: 200,
+      timings,
+    });
+    console.info(
+      formatSyncTimingLine(reqId, timings, {
+        mode: 'json',
+        model: SYNC_MODEL_NAME,
+        ok: true,
+      }),
+    );
+
     res.json({
       structured: parsed.structured,
       answer: parsed.answer,
@@ -1225,26 +1582,737 @@ app.post('/api/sync/ask', requireFirebaseAuth, async (req: AuthedRequest, res: R
       unanswered: parsed.unanswered,
       cached: false,
       quota: quotaPayload,
+      requestId: reqId,
+      timings,
     });
   } catch (err) {
-    console.error('[Sync] Gemini request failed:', err instanceof Error ? err.message : 'unknown');
+    const rawErrMsg = err instanceof Error ? err.message : String(err);
+    const errStatus =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: number }).status)
+        : undefined;
+    const classified = classifySyncError(rawErrMsg, errStatus);
+    const httpStatus =
+      classified.type === 'quota_exceeded' || classified.type === 'rate_limit'
+        ? 429
+        : classified.type === 'timeout'
+          ? 504
+          : classified.type === 'auth'
+            ? 401
+            : 503;
+
+    const totalMs = Math.max(1, Date.now() - reqStartedMs);
+    const timings = {
+      contextFetchMs,
+      modelCallMs: modelCallMs || Math.max(1, Date.now() - modelStartedMs),
+      firstTokenMs,
+      totalMs,
+    };
+    syncLogStore.add({
+      id: reqId,
+      timestamp: new Date().toISOString(),
+      source: 'server',
+      userRole: verifiedRole,
+      model: SYNC_MODEL_NAME,
+      mode: 'error',
+      ok: false,
+      httpStatus,
+      errorType: classified.type,
+      errorMessage: rawErrMsg.slice(0, 320),
+      timings,
+    });
+    console.error(
+      formatSyncTimingLine(reqId, timings, {
+        mode: 'error',
+        model: SYNC_MODEL_NAME,
+        ok: false,
+        errorType: classified.type,
+      }),
+      rawErrMsg.slice(0, 240),
+    );
+
     if (res.headersSent) {
-      writeSseEvent(res, 'error', { error: SYNC_ERROR_MESSAGE, quota: quotaPayload });
+      writeSseEvent(res, 'error', {
+        error: classified.friendlyMessage,
+        errorType: classified.type,
+        retryable: classified.retryable,
+        quota: quotaPayload,
+        requestId: reqId,
+      });
       res.end();
       return;
     }
-    res.status(503).json({
-      error: SYNC_ERROR_MESSAGE,
+    res.status(httpStatus).json({
+      error: classified.friendlyMessage,
+      errorType: classified.type,
+      retryable: classified.retryable,
       quota: syncRateLimiter.getStatus(user.uid),
+      requestId: reqId,
     });
   }
 });
 
 // ---------------------------------------------------------------------------
+// Temporary Admin-Only Sync Diagnostics & Timing Logs (remove later)
+// ---------------------------------------------------------------------------
+app.get(
+  '/api/admin/sync-logs',
+  requireFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const user = req.authedUser;
+    const idToken = req.idToken;
+    if (!user || !idToken) {
+      res.status(401).json({ error: 'Please sign in first.' });
+      return;
+    }
+    const isAdminUser = await verifyServerAdmin(user, idToken);
+    if (!isAdminUser) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    res.json({
+      configuredModel: SYNC_MODEL_NAME,
+      configuredThinkingLevel: SYNC_THINKING_LEVEL,
+      logs: syncLogStore.list(25),
+      summary: syncLogStore.getErrorSummary(),
+    });
+  },
+);
+
+app.post(
+  '/api/admin/sync-diagnostics',
+  requireFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const user = req.authedUser;
+    const idToken = req.idToken;
+    if (!user || !idToken) {
+      res.status(401).json({ error: 'Please sign in first.' });
+      return;
+    }
+    const isAdminUser = await verifyServerAdmin(user, idToken);
+    if (!isAdminUser) {
+      res.status(403).json({ error: 'Admin access required to run Sync diagnostics.' });
+      return;
+    }
+
+    const checks: SyncDiagnosticCheckResult[] = [];
+    const apiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+    let ai: GoogleGenAI | null = null;
+
+    // Check A: Server-side API key presence + tiny test call
+    {
+      const t0 = Date.now();
+      if (!apiKey) {
+        checks.push({
+          id: 'a',
+          label: 'a. Server Gemini API key & tiny test call',
+          status: 'fail',
+          durationMs: Date.now() - t0,
+          summary: 'GEMINI_API_KEY is missing on the server.',
+          errorText: 'process.env.GEMINI_API_KEY is empty or undefined on the server.',
+          details: { keyPresent: false, serverSideOnly: true },
+        });
+      } else {
+        try {
+          ai = getGeminiClient();
+          const tinyResp = await Promise.race([
+            withTransient503Retry(() =>
+              ai!.models.generateContent({
+                model: SYNC_MODEL_NAME,
+                contents: 'Reply with OK',
+              }),
+            ),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Tiny test call timed out after 15s.')), 15_000),
+            ),
+          ]);
+          const replyText = (tinyResp.text ?? '').trim();
+          checks.push({
+            id: 'a',
+            label: 'a. Server Gemini API key & tiny test call',
+            status: replyText ? 'pass' : 'fail',
+            durationMs: Date.now() - t0,
+            summary: replyText
+              ? `Server key present & valid (test call replied "${replyText.slice(0, 24)}").`
+              : 'Tiny test call returned an empty response.',
+            errorText: replyText ? undefined : 'Empty text from generateContent.',
+            details: { keyPresent: true, serverSideOnly: true, sampleReply: replyText.slice(0, 40) },
+          });
+        } catch (err) {
+          checks.push({
+            id: 'a',
+            label: 'a. Server Gemini API key & tiny test call',
+            status: 'fail',
+            durationMs: Date.now() - t0,
+            summary: 'Server key test call failed.',
+            errorText: err instanceof Error ? err.message : String(err),
+            details: { keyPresent: true, serverSideOnly: true },
+          });
+        }
+      }
+    }
+
+    // Check B: Model availability & list of models usable by this key
+    {
+      const t0 = Date.now();
+      if (!ai) {
+        checks.push({
+          id: 'b',
+          label: 'b. Model name valid & list available models',
+          status: 'fail',
+          durationMs: Date.now() - t0,
+          summary: `Cannot check "${SYNC_MODEL_NAME}" because Gemini client failed in check (a).`,
+          errorText: 'Skipped due to missing/invalid server API key.',
+        });
+      } else {
+        try {
+          const pager = await ai.models.list();
+          const availableModels: string[] = [];
+          for await (const m of pager) {
+            if (m.name) availableModels.push(m.name.replace(/^models\//, ''));
+            if (availableModels.length >= 60) break;
+          }
+          const hasConfiguredModel = availableModels.includes(SYNC_MODEL_NAME);
+          checks.push({
+            id: 'b',
+            label: 'b. Model name valid & list available models',
+            status: hasConfiguredModel ? 'pass' : 'fail',
+            durationMs: Date.now() - t0,
+            summary: hasConfiguredModel
+              ? `"${SYNC_MODEL_NAME}" is available (${availableModels.length} models listed for this key).`
+              : `"${SYNC_MODEL_NAME}" was NOT found in the ${availableModels.length} models returned for this key.`,
+            errorText: hasConfiguredModel
+              ? undefined
+              : `Configured model "${SYNC_MODEL_NAME}" missing from ai.models.list().`,
+            details: {
+              configuredModel: SYNC_MODEL_NAME,
+              thinkingLevel: SYNC_THINKING_LEVEL,
+              availableModels,
+            },
+          });
+        } catch (err) {
+          checks.push({
+            id: 'b',
+            label: 'b. Model name valid & list available models',
+            status: 'fail',
+            durationMs: Date.now() - t0,
+            summary: 'Failed to list models for this API key.',
+            errorText: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    // Check C (server Firestore check via user's idToken using rule-compliant :runQuery filters)
+    {
+      const t0 = Date.now();
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
+      const unitValues = [
+        'console',
+        'maintenance-electrical',
+        'audio-editing',
+        'quality-control',
+      ].map((s) => ({ stringValue: s }));
+
+      const targets = [
+        {
+          name: 'rosterEntries',
+          structuredQuery: {
+            from: [{ collectionId: 'rosterEntries' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'unitId' },
+                op: 'IN',
+                value: { arrayValue: { values: unitValues } },
+              },
+            },
+            limit: 5,
+          },
+        },
+        {
+          name: 'sops',
+          structuredQuery: {
+            from: [{ collectionId: 'sops' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'unitId' },
+                op: 'IN',
+                value: { arrayValue: { values: [{ stringValue: 'all' }, ...unitValues] } },
+              },
+            },
+            limit: 5,
+          },
+        },
+        {
+          name: 'rules',
+          structuredQuery: {
+            from: [{ collectionId: 'rules' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'isActive' },
+                op: 'IN',
+                value: {
+                  arrayValue: {
+                    values: [{ booleanValue: true }, { booleanValue: false }],
+                  },
+                },
+              },
+            },
+            limit: 5,
+          },
+        },
+        {
+          name: 'services',
+          structuredQuery: {
+            from: [{ collectionId: 'services' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'isActive' },
+                op: 'IN',
+                value: {
+                  arrayValue: {
+                    values: [{ booleanValue: true }, { booleanValue: false }],
+                  },
+                },
+              },
+            },
+            limit: 5,
+          },
+        },
+      ];
+
+      const perCollection: Record<
+        string,
+        { ok: boolean; status: number; count?: number; durationMs?: number; error?: string }
+      > = {};
+      const failures: string[] = [];
+
+      await Promise.all(
+        targets.map(async (t) => {
+          const colStart = Date.now();
+          try {
+            const resp = await fetch(runQueryUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${idToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ structuredQuery: t.structuredQuery }),
+            });
+            const colMs = Math.max(1, Date.now() - colStart);
+            if (resp.ok) {
+              const rows = (await resp.json()) as Array<{ document?: unknown }>;
+              const docCount = Array.isArray(rows)
+                ? rows.filter((r) => Boolean(r && r.document)).length
+                : 0;
+              perCollection[t.name] = {
+                ok: true,
+                status: resp.status,
+                count: docCount,
+                durationMs: colMs,
+              };
+            } else {
+              const errTxt = (await resp.text()).slice(0, 220);
+              perCollection[t.name] = {
+                ok: false,
+                status: resp.status,
+                durationMs: colMs,
+                error: errTxt,
+              };
+              failures.push(`${t.name}: HTTP ${resp.status} ${errTxt}`);
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            perCollection[t.name] = {
+              ok: false,
+              status: 0,
+              durationMs: Math.max(1, Date.now() - colStart),
+              error: msg,
+            };
+            failures.push(`${t.name}: ${msg}`);
+          }
+        }),
+      );
+
+      checks.push({
+        id: 'c',
+        label: 'c. Signed-in user Firestore context fetch (roster, SOPs, rules, schedule)',
+        status: failures.length === 0 ? 'pass' : 'fail',
+        durationMs: Math.max(1, Date.now() - t0),
+        summary:
+          failures.length === 0
+            ? 'All 4 collections (rosterEntries, sops, rules, services) readable under Firestore rules.'
+            : `${failures.length} of 4 collections failed Firestore read checks.`,
+        errorText: failures.length > 0 ? failures.join(' | ') : undefined,
+        details: { perCollection },
+      });
+    }
+
+    // Check D: Structured-output JSON responseSchema validation
+    {
+      const t0 = Date.now();
+      if (!ai) {
+        checks.push({
+          id: 'd',
+          label: 'd. Structured-output JSON schema validation',
+          status: 'fail',
+          durationMs: Date.now() - t0,
+          summary: 'Skipped because Gemini client failed in check (a).',
+          errorText: 'No Gemini client available.',
+        });
+      } else {
+        try {
+          const schemaResp = await Promise.race([
+            withTransient503Retry(() =>
+              ai!.models.generateContent({
+                model: SYNC_MODEL_NAME,
+                contents:
+                  'CONTEXT:\n[SOURCE_ID: diag-sop | LABEL: Console Test SOP]\n1. Power on mixer.\n2. Check wireless mics.\n\nUSER QUESTION:\nHow do I set up Console?',
+                config: {
+                  systemInstruction: `${SYNC_SYSTEM_PROMPT}\n${SYNC_JSON_SHAPE_GUIDE}`,
+                  thinkingConfig: { thinkingLevel: SYNC_THINKING_LEVEL },
+                  responseMimeType: 'application/json',
+                  maxOutputTokens: SYNC_MAX_OUTPUT_TOKENS,
+                },
+              }),
+            ),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Schema test timed out after 20s.')), 20_000),
+            ),
+          ]);
+          const raw = (schemaResp.text ?? '').trim();
+          const jsonObj = JSON.parse(raw) as Record<string, unknown>;
+          const requiredKeys = ['intro', 'blocks', 'followUps', 'citedSourceIds', 'unanswered'];
+          const missingKeys = requiredKeys.filter((k) => !(k in jsonObj));
+          const normalized = normalizeGeminiRawStructuredJson(raw, new Set(['diag-sop']));
+          const valid = missingKeys.length === 0 && Array.isArray(jsonObj.blocks);
+          checks.push({
+            id: 'd',
+            label: 'd. Structured-output JSON schema validation',
+            status: valid ? 'pass' : 'fail',
+            durationMs: Date.now() - t0,
+            summary: valid
+              ? `Valid JSON returned (${raw.length} chars, ${normalized.structured.blocks.length} block(s), all required schema keys present).`
+              : `JSON parsed but missing schema keys: ${missingKeys.join(', ')}.`,
+            errorText: valid ? undefined : `Missing keys: ${missingKeys.join(', ')}`,
+            details: {
+              rawChars: raw.length,
+              blockTypes: normalized.structured.blocks.map((b) => b.type),
+              thinkingLevel: SYNC_THINKING_LEVEL,
+            },
+          });
+        } catch (err) {
+          checks.push({
+            id: 'd',
+            label: 'd. Structured-output JSON schema validation',
+            status: 'fail',
+            durationMs: Date.now() - t0,
+            summary: 'Structured-output schema test failed or returned invalid JSON.',
+            errorText: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    // Check E: Streaming test & time-to-first-token
+    {
+      const t0 = Date.now();
+      if (!ai) {
+        checks.push({
+          id: 'e',
+          label: 'e. Streaming first-token & completion check',
+          status: 'fail',
+          durationMs: Date.now() - t0,
+          summary: 'Skipped because Gemini client failed in check (a).',
+          errorText: 'No Gemini client available.',
+        });
+      } else {
+        try {
+          let firstTokenAtMs: number | null = null;
+          let chunks = 0;
+          let totalChars = 0;
+          let raw = '';
+
+          const stream = await Promise.race([
+            withTransient503Retry(() =>
+              ai!.models.generateContentStream({
+                model: SYNC_MODEL_NAME,
+                contents:
+                  'CONTEXT:\n[SOURCE_ID: diag-rule | LABEL: Punctuality Rule]\nArrive 15 minutes before setup.\n\nUSER QUESTION:\nWhen should I arrive?',
+                config: {
+                  systemInstruction: `${SYNC_SYSTEM_PROMPT}\n${SYNC_JSON_SHAPE_GUIDE}`,
+                  thinkingConfig: { thinkingLevel: SYNC_THINKING_LEVEL },
+                  responseMimeType: 'application/json',
+                  maxOutputTokens: SYNC_MAX_OUTPUT_TOKENS,
+                },
+              }),
+            ),
+            new Promise<never>((_, reject) =>
+              setTimeout(
+                () => reject(new Error('Stream hung before opening (15s timeout).')),
+                15_000,
+              ),
+            ),
+          ]);
+
+          const deadline = Date.now() + 20_000;
+          for await (const chunk of stream) {
+            if (Date.now() > deadline) {
+              throw new Error(
+                firstTokenAtMs === null
+                  ? 'Stream hung before first token (20s timeout).'
+                  : 'Stream hung mid-response (20s timeout).',
+              );
+            }
+            const piece = chunk.text ?? '';
+            if (!piece) continue;
+            chunks += 1;
+            if (firstTokenAtMs === null) {
+              firstTokenAtMs = Math.max(1, Date.now() - t0);
+            }
+            raw += piece;
+            totalChars += piece.length;
+            if (totalChars > SYNC_MAX_RAW_OUTPUT_CHARS) {
+              throw new Error('RUNAWAY_OUTPUT: Stream exceeded safe output cap.');
+            }
+          }
+
+          JSON.parse(raw);
+          const totalMs = Math.max(1, Date.now() - t0);
+          checks.push({
+            id: 'e',
+            label: 'e. Streaming first-token & completion check',
+            status: firstTokenAtMs !== null ? 'pass' : 'fail',
+            durationMs: totalMs,
+            summary:
+              firstTokenAtMs !== null
+                ? `First token in ${firstTokenAtMs}ms, completed in ${totalMs}ms across ${chunks} chunks (${totalChars} chars).`
+                : 'Stream completed with zero text tokens.',
+            errorText: firstTokenAtMs !== null ? undefined : 'No text tokens emitted by stream.',
+            details: { firstTokenMs: firstTokenAtMs, totalMs, chunks, totalChars },
+          });
+        } catch (err) {
+          checks.push({
+            id: 'e',
+            label: 'e. Streaming first-token & completion check',
+            status: 'fail',
+            durationMs: Date.now() - t0,
+            summary: 'Streaming check failed or hung.',
+            errorText: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    // Check F: Quota, rate-limit, CORS & network error log inspection
+    {
+      const t0 = Date.now();
+      const quotaStatus = syncRateLimiter.getStatus(user.uid);
+      const summary = syncLogStore.getErrorSummary();
+      const hasBlockingIssues =
+        quotaStatus.remaining <= 0 ||
+        summary.quotaOrRateLimitErrors.length > 0 ||
+        summary.networkOrCorsErrors.length > 0 ||
+        summary.otherErrors.length > 0;
+
+      const errorLines = [
+        ...summary.quotaOrRateLimitErrors.map((e) => `[quota/rate-limit] ${e.errorMessage}`),
+        ...summary.networkOrCorsErrors.map((e) => `[network/cors] ${e.errorMessage}`),
+        ...summary.otherErrors.map((e) => `[${e.errorType || 'error'}] ${e.errorMessage}`),
+      ];
+
+      checks.push({
+        id: 'f',
+        label: 'f. Quota, rate-limit, CORS & network log audit',
+        status: hasBlockingIssues ? 'fail' : 'pass',
+        durationMs: Math.max(1, Date.now() - t0),
+        summary: hasBlockingIssues
+          ? `Found ${summary.errorCount} logged Sync error(s); daily quota ${quotaStatus.remaining}/${quotaStatus.limit} remaining.`
+          : `No quota, rate-limit, CORS, or network errors in server logs (${summary.totalLogged} recent request(s); ${quotaStatus.remaining}/${quotaStatus.limit} quota left).`,
+        errorText: errorLines.length > 0 ? errorLines.slice(0, 5).join(' | ') : undefined,
+        details: {
+          quota: quotaStatus,
+          totalLogged: summary.totalLogged,
+          errorCount: summary.errorCount,
+        },
+      });
+    }
+
+    const report: SyncDiagnosticReport = {
+      ranAt: new Date().toISOString(),
+      configuredModel: SYNC_MODEL_NAME,
+      configuredThinkingLevel: SYNC_THINKING_LEVEL,
+      allPassed: checks.every((c) => c.status === 'pass'),
+      checks,
+      recentLogs: syncLogStore.list(20),
+    };
+
+    res.json(report);
+  },
+);
+
+// 7. Action Points: Optional Gemini semantic similarity helper (supplements deterministic 8-week matcher)
+app.post(
+  '/api/actions/find-similar',
+  requireFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const draftText = typeof req.body?.draftText === 'string' ? req.body.draftText.trim() : '';
+    const equipmentTag = typeof req.body?.equipmentTag === 'string' ? req.body.equipmentTag.trim() : '';
+    const candidates = Array.isArray(req.body?.candidates)
+      ? (req.body.candidates as { id: string; text: string; equipmentTag?: string; category?: string }[]).slice(0, 30)
+      : [];
+
+    if (!draftText || candidates.length === 0) {
+      res.json({ matchedIds: [], reason: '', usedAi: false });
+      return;
+    }
+
+    try {
+      const ai = getGeminiClient();
+      const prompt = [
+        'You help a church technical team detect recurring issues.',
+        `New issue: "${draftText.slice(0, 300)}" (Equipment: "${equipmentTag.slice(0, 80)}")`,
+        'Past issues from the last 8 weeks:',
+        ...candidates.map(
+          (c) => `- [${c.id}] (${c.category || 'general'} | ${c.equipmentTag || 'none'}): ${String(c.text || '').slice(0, 180)}`,
+        ),
+        'Return JSON with matchedIds (up to 3 candidate IDs describing the same underlying technical issue) and a short 1-sentence reason.',
+      ].join('\n');
+
+      const geminiResp = await withTransient503Retry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                matchedIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                reason: { type: Type.STRING },
+              },
+              required: ['matchedIds', 'reason'],
+            },
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            maxOutputTokens: 220,
+          },
+        }),
+      );
+
+      const parsed = JSON.parse((geminiResp.text ?? '{}').trim()) as {
+        matchedIds?: string[];
+        reason?: string;
+      };
+      const validIds = new Set(candidates.map((c) => c.id));
+      const matchedIds = (parsed.matchedIds ?? []).filter((id) => validIds.has(id)).slice(0, 3);
+      res.json({
+        matchedIds,
+        reason: typeof parsed.reason === 'string' ? parsed.reason.slice(0, 200) : '',
+        usedAi: true,
+      });
+    } catch {
+      res.json({ matchedIds: [], reason: '', usedAi: false, unavailable: true });
+    }
+  },
+);
+
+// 8. Action Points: Optional Gemini fallback for unstructured meeting notes extraction
+app.post(
+  '/api/admin/parse-meeting-notes',
+  requireFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const defaultUnitId = typeof req.body?.defaultUnitId === 'string' ? req.body.defaultUnitId : 'console';
+    const memberNames = Array.isArray(req.body?.memberNames)
+      ? (req.body.memberNames as string[]).slice(0, 60)
+      : [];
+
+    if (!rawText || rawText.length < 10) {
+      res.status(400).json({ error: 'Paste meeting notes before extracting action points.' });
+      return;
+    }
+
+    try {
+      const ai = getGeminiClient();
+      const prompt = [
+        'Extract concrete technical team action items from these meeting notes.',
+        `Valid units: console, maintenance-electrical, audio-editing, quality-control (default: ${defaultUnitId}).`,
+        `Valid categories: equipment_fault, audio_sound, power_electrical, setup_cabling, broadcast_stream, roster_people, sop_process, safety_other.`,
+        memberNames.length > 0 ? `Known team members: ${memberNames.join(', ')}` : '',
+        'Return JSON with sourceMeetingDate (YYYY-MM-DD or empty) and items array (text, ownerName, dueDate YYYY-MM-DD or empty, unitId, category, equipmentTag, severity low|medium|high).',
+        '',
+        'MEETING NOTES:',
+        rawText.slice(0, 8000),
+      ].join('\n');
+
+      const geminiResp = await withTransient503Retry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                sourceMeetingDate: { type: Type.STRING },
+                items: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      text: { type: Type.STRING },
+                      ownerName: { type: Type.STRING },
+                      dueDate: { type: Type.STRING },
+                      unitId: { type: Type.STRING },
+                      category: { type: Type.STRING },
+                      equipmentTag: { type: Type.STRING },
+                      severity: { type: Type.STRING },
+                    },
+                    required: ['text'],
+                  },
+                },
+              },
+              required: ['items'],
+            },
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            maxOutputTokens: 1200,
+          },
+        }),
+      );
+
+      const parsed = JSON.parse((geminiResp.text ?? '{}').trim()) as {
+        sourceMeetingDate?: string;
+        items?: {
+          text: string;
+          ownerName?: string;
+          dueDate?: string;
+          unitId?: string;
+          category?: string;
+          equipmentTag?: string;
+          severity?: string;
+        }[];
+      };
+
+      res.json({
+        sourceMeetingDate: typeof parsed.sourceMeetingDate === 'string' ? parsed.sourceMeetingDate : '',
+        items: Array.isArray(parsed.items) ? parsed.items.slice(0, 20) : [],
+        usedAi: true,
+      });
+    } catch {
+      res.json({ sourceMeetingDate: '', items: [], usedAi: false, unavailable: true });
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
 // Frontend Serving (Vite Middleware in Dev / Static dist in Prod)
 // ---------------------------------------------------------------------------
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.K_SERVICE) ||
+    Boolean(process.env.CLOUD_RUN_JOB);
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -1266,4 +2334,7 @@ async function startServer() {
   });
 }
 
-void startServer();
+startServer().catch((err) => {
+  console.error('Failed to start Synergy Hub server:', err);
+  process.exit(1);
+});

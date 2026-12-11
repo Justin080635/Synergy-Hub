@@ -10,6 +10,7 @@ import { Button, Card, Chip, EmptyState, UnitBadge } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS, getUnitName } from '../../domain/permissions';
 import { MAX_SYNC_DAILY_LIMIT, MIN_SYNC_DAILY_LIMIT } from '../../domain/syncRetrieval';
+import { AdminSyncDiagnosticsPanel } from './AdminSyncDiagnosticsPanel';
 
 export function AdminSyncTab() {
   const {
@@ -50,6 +51,9 @@ export function AdminSyncTab() {
 
   return (
     <div className="space-y-6">
+      {/* Temporary Admin-Only Diagnostics Panel (remove later) */}
+      {isAdmin && <AdminSyncDiagnosticsPanel />}
+
       {/* Top Row: Rate Limit Control + Summary Metrics */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <Card className="lg:col-span-2 space-y-4">

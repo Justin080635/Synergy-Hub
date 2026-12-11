@@ -6,21 +6,27 @@ import {
   BookOpen,
   CalendarClock,
   Check,
+  ClipboardList,
   Clock,
   Copy,
   ListChecks,
   MapPin,
+  Repeat2,
   Save,
   Send,
   Share2,
   ShieldAlert,
   Target,
   UserCheck,
+  Wrench,
 } from 'lucide-react';
+import { ACTION_SEVERITY_META, ACTION_STATUS_META } from '../domain/actionPoints';
 import { formatCountdown } from '../domain/schedule';
 import { formatStepsForTeamShare } from '../domain/syncStructured';
 import { getUnitTheme } from '../domain/unitThemes';
 import type {
+  NavTabId,
+  SyncActionItemsBlock,
   SyncClarification,
   SyncContactBlock,
   SyncKpiBlock,
@@ -43,6 +49,8 @@ interface SyncBlockCardsProps {
   onToggleStep: (stepKey: string) => void;
   onSaveChecklist: (block: SyncStepsBlock, checkedMap: Record<string, boolean>) => Promise<void>;
   onOpenSource: (source: SyncSourceRef) => void;
+  onNavigate?: (tab: NavTabId) => void;
+  onOpenPackingList?: (templateId?: string) => void;
   nowMs: number;
 }
 
@@ -322,9 +330,11 @@ function StepsBlockCard({
 function PackingBlockCard({
   block,
   unitId,
+  onOpenPackingList,
 }: {
   block: SyncPackingBlock;
   unitId: string;
+  onOpenPackingList?: (templateId?: string) => void;
 }) {
   const unitTheme = getUnitTheme(unitId);
 
@@ -351,9 +361,19 @@ function PackingBlockCard({
         </span>
       </div>
 
+      {/* Pinned Do Not Bring warning if present */}
+      {block.doNotBring && block.doNotBring.length > 0 && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs">
+          <span className="font-extrabold text-red-700 uppercase tracking-wide text-[10px] block mb-0.5">
+            Do not bring
+          </span>
+          <span className="font-semibold text-red-900">{block.doNotBring.join(' · ')}</span>
+        </div>
+      )}
+
       {/* Item Chips */}
       <div className="flex flex-wrap gap-1.5">
-        {block.items.map((item, idx) => (
+        {block.items.slice(0, 14).map((item, idx) => (
           <span
             key={`${item}-${idx}`}
             className="inline-flex items-center px-3 py-1 rounded-full bg-[#FAFAF7] border border-[#0A0A0A]/10 text-xs font-semibold text-[#0A0A0A]"
@@ -361,7 +381,26 @@ function PackingBlockCard({
             {item}
           </span>
         ))}
+        {block.items.length > 14 && (
+          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#0A0A0A]/5 text-xs font-bold text-[#5C5C5C]">
+            +{block.items.length - 14} more
+          </span>
+        )}
       </div>
+
+      {/* Team-wide Remember Notes */}
+      {block.rememberNotes && block.rememberNotes.length > 0 && (
+        <div className="rounded-xl bg-[#FFF8DB] border border-[#FFC20E]/60 px-3 py-2 space-y-1">
+          <span className="font-extrabold text-[#0A0A0A] uppercase tracking-wide text-[10px] block">
+            Remember
+          </span>
+          {block.rememberNotes.map((note, idx) => (
+            <p key={idx} className="text-xs font-semibold text-[#0A0A0A]/85 leading-snug">
+              • {note}
+            </p>
+          ))}
+        </div>
+      )}
 
       {/* Key Logistics Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#0A0A0A]/6 text-xs">
@@ -389,6 +428,19 @@ function PackingBlockCard({
           </span>
         </div>
       </div>
+
+      {onOpenPackingList && (
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={() => onOpenPackingList(block.templateId)}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0A0A0A] text-[#FFC20E] text-xs font-extrabold hover:bg-[#1E1E1E] active:scale-[0.98] transition-all"
+          >
+            <span>Open Packing List</span>
+            <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </article>
   );
 }
@@ -704,7 +756,135 @@ function WarningBlockCard({ block }: { block: SyncWarningBlock }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 8. Text Block (Short Plain Answer When Nothing Else Fits)                  */
+/* 8. Action Points & Recurring Issues Card                                   */
+/* -------------------------------------------------------------------------- */
+function ActionItemsBlockCard({
+  block,
+  sourceLookup,
+  onOpenSource,
+  onNavigate,
+}: {
+  block: SyncActionItemsBlock;
+  sourceLookup: Record<string, SyncSourceRef>;
+  onOpenSource: (source: SyncSourceRef) => void;
+  onNavigate?: (tab: NavTabId) => void;
+}) {
+  return (
+    <article
+      data-testid="sync-block-action-items"
+      className="sync-card-enter bg-white/95 backdrop-blur-md rounded-2xl border border-[#0A0A0A]/10 shadow-[0_6px_22px_rgba(10,10,10,0.06)] overflow-hidden"
+    >
+      <div className="px-4 py-3 border-b border-[#0A0A0A]/8 flex items-start justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-xl bg-[#0A0A0A] text-[#FFC20E] flex items-center justify-center shrink-0">
+            <ClipboardList className="w-4 h-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h4 className="font-display text-sm font-extrabold text-[#0A0A0A] leading-tight truncate">
+              {block.title}
+            </h4>
+            {block.subtitle && (
+              <p className="text-[11px] font-medium text-[#5C5C5C] truncate mt-0.5">
+                {block.subtitle}
+              </p>
+            )}
+          </div>
+        </div>
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#FFF4CC] text-[#0A0A0A] text-[11px] font-extrabold tabular-nums shrink-0">
+          {block.items.length}
+        </span>
+      </div>
+
+      <ul className="divide-y divide-[#0A0A0A]/6">
+        {block.items.map((item) => {
+          const statusMeta = ACTION_STATUS_META[item.status] ?? ACTION_STATUS_META.new;
+          const sevMeta = ACTION_SEVERITY_META[item.severity] ?? ACTION_SEVERITY_META.medium;
+          const ref = item.sourceId ? sourceLookup[item.sourceId] : undefined;
+
+          return (
+            <li key={item.id} className="px-4 py-3 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusMeta.tone}`}
+                >
+                  {statusMeta.label}
+                </span>
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${sevMeta.tone}`}
+                >
+                  {sevMeta.label}
+                </span>
+                <span className="text-[11px] font-semibold text-[#5C5C5C]">
+                  {item.unitName} · {item.ageLabel}
+                </span>
+              </div>
+
+              <p className="text-xs font-bold text-[#0A0A0A] leading-snug">
+                {item.text}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#5C5C5C]">
+                {item.equipmentTag && (
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#0A0A0A]">
+                    <Wrench className="w-3 h-3 text-[#5C5C5C]" aria-hidden="true" />
+                    {item.equipmentTag}
+                  </span>
+                )}
+                <span>
+                  Owner:{' '}
+                  <strong className="text-[#0A0A0A]">
+                    {item.ownerName || 'Unassigned'}
+                  </strong>
+                </span>
+                {item.dueDate && (
+                  <span className="tabular-nums">Due {item.dueDate}</span>
+                )}
+              </div>
+
+              {item.repeatSummary && (
+                <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FFF4CC] border border-[#FFC20E]/60 text-[11px] font-bold text-[#0A0A0A]">
+                  <Repeat2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{item.repeatSummary}</span>
+                </div>
+              )}
+
+              {ref && (
+                <div className="pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenSource(ref)}
+                    className="text-[11px] font-bold text-[#0A0A0A] underline decoration-[#FFC20E] decoration-2 underline-offset-2 hover:text-[#5C5C5C]"
+                  >
+                    Inspect details
+                  </button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {onNavigate && (
+        <div className="px-4 py-2.5 bg-[#FAFAF7] border-t border-[#0A0A0A]/6 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-[#5C5C5C]">
+            Scoped strictly to items you can view
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate('actions')}
+            className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full bg-[#0A0A0A] text-white text-[11px] font-bold hover:bg-[#0A0A0A]/85 transition-colors"
+          >
+            <span>Open Action Points</span>
+            <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 9. Text Block (Short Plain Answer When Nothing Else Fits)                  */
 /* -------------------------------------------------------------------------- */
 function TextBlockCard({ block }: { block: SyncTextBlock }) {
   return (
@@ -796,6 +976,8 @@ export function SyncBlockCards({
   onToggleStep,
   onSaveChecklist,
   onOpenSource,
+  onNavigate,
+  onOpenPackingList,
   nowMs,
 }: SyncBlockCardsProps) {
   const liveNowMs = useLiveNowMs(nowMs);
@@ -822,7 +1004,14 @@ export function SyncBlockCards({
               />
             );
           case 'packing':
-            return <PackingBlockCard key={key} block={block} unitId={unitId} />;
+            return (
+              <PackingBlockCard
+                key={key}
+                block={block}
+                unitId={unitId}
+                onOpenPackingList={onOpenPackingList}
+              />
+            );
           case 'schedule':
             return <ScheduleBlockCard key={key} block={block} liveNowMs={liveNowMs} />;
           case 'person_duty':
@@ -833,6 +1022,16 @@ export function SyncBlockCards({
             return <ContactBlockCard key={key} block={block} />;
           case 'warning':
             return <WarningBlockCard key={key} block={block} />;
+          case 'action_items':
+            return (
+              <ActionItemsBlockCard
+                key={key}
+                block={block}
+                sourceLookup={sourceLookup}
+                onOpenSource={onOpenSource}
+                onNavigate={onNavigate}
+              />
+            );
           case 'text':
             return <TextBlockCard key={key} block={block} />;
           default:

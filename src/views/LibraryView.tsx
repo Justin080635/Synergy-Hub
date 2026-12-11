@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  Backpack,
   BookOpen,
   ExternalLink,
   FileText,
@@ -62,7 +63,7 @@ function isSafeHttpsUrl(url: string | undefined): boolean {
 }
 
 export function LibraryView({ onNavigate }: LibraryViewProps) {
-  const { profile, units, sops, rules } = useAuth();
+  const { profile, units, sops, rules, packingTemplates, openPackingSection } = useAuth();
   const [tab, setTab] = useState<LibraryTab>('sops');
   const [searchQuery, setSearchQuery] = useState('');
   const [unitFilter, setUnitFilter] = useState<string>('all');
@@ -250,18 +251,37 @@ export function LibraryView({ onNavigate }: LibraryViewProps) {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-[#0A0A0A]/[0.06]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#0A0A0A]/[0.06]">
                     <span className="text-[11px] font-mono tabular-nums text-[#5C5C5C]">
                       Updated {formatUpdatedDate(sop.updatedAt)}
                     </span>
-                    <Button
-                      variant="outlined"
-                      size="sm"
-                      onClick={() => setSelectedSop(sop)}
-                      leftIcon={<BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
-                    >
-                      Read SOP
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      {sop.unitId !== 'all' && (
+                        <Button
+                          variant="tertiary"
+                          size="sm"
+                          onClick={() => {
+                            const matchTpl = packingTemplates.find((t) => t.unitId === sop.unitId);
+                            openPackingSection({
+                              unitId: sop.unitId,
+                              templateId: matchTpl?.id ?? null,
+                            });
+                            onNavigate('rosters');
+                          }}
+                          leftIcon={<Backpack className="w-3.5 h-3.5" aria-hidden="true" />}
+                        >
+                          Pack list
+                        </Button>
+                      )}
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        onClick={() => setSelectedSop(sop)}
+                        leftIcon={<BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
+                      >
+                        Read SOP
+                      </Button>
+                    </div>
                   </div>
                 </Card>
               ))}
@@ -374,6 +394,25 @@ export function LibraryView({ onNavigate }: LibraryViewProps) {
                 <span>Open file</span>
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
               </a>
+            )}
+            {selectedSop && selectedSop.unitId !== 'all' && (
+              <Button
+                variant="outlined"
+                size="sm"
+                leftIcon={<Backpack className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  const targetUnit = selectedSop.unitId;
+                  const matchTpl = packingTemplates.find((t) => t.unitId === targetUnit);
+                  setSelectedSop(null);
+                  openPackingSection({
+                    unitId: targetUnit,
+                    templateId: matchTpl?.id ?? null,
+                  });
+                  onNavigate('rosters');
+                }}
+              >
+                Open unit packing lists
+              </Button>
             )}
             <Button variant="secondary" size="sm" onClick={() => setSelectedSop(null)}>
               Done

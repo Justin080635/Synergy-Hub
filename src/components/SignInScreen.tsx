@@ -164,7 +164,7 @@ export function SignInScreen({ onBackToLanding }: SignInScreenProps) {
       data-testid="signin-screen"
     >
       {/* LEFT ANIMATED BRAND PANEL (Full panel on desktop, compact hero header on mobile) */}
-      <section className="relative lg:col-span-6 bg-[#0A0A0A] text-white px-6 py-8 sm:px-10 lg:px-14 lg:py-14 flex flex-col justify-between overflow-hidden">
+      <section className="relative lg:col-span-6 bg-[#0A0A0A] text-white px-6 py-8 sm:px-10 lg:px-16 xl:px-20 lg:py-16 flex flex-col justify-between overflow-hidden">
         {/* Black & Yellow Ambient Gradient */}
         <div
           aria-hidden="true"
@@ -208,7 +208,7 @@ export function SignInScreen({ onBackToLanding }: SignInScreenProps) {
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-          className="relative z-10 my-8 lg:my-0 max-w-md space-y-5"
+          className="relative z-10 my-8 lg:my-0 max-w-lg space-y-5"
         >
           <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-[#FFC20E]">
             Technical Team Ministry
@@ -249,7 +249,7 @@ export function SignInScreen({ onBackToLanding }: SignInScreenProps) {
       </section>
 
       {/* RIGHT SIGN-IN FORM PANEL (Warm Off-White Canvas) */}
-      <main className="relative z-10 flex-1 lg:col-span-6 bg-[#FAFAF7] rounded-t-[28px] lg:rounded-none px-5 py-8 sm:px-10 lg:px-14 flex items-center justify-center">
+      <main className="relative z-10 flex-1 lg:col-span-6 bg-[#FAFAF7] rounded-t-[28px] lg:rounded-none px-5 py-8 sm:px-10 lg:px-16 xl:px-20 flex items-center justify-center">
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}

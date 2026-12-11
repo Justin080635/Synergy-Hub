@@ -18,6 +18,7 @@ export const ALL_NOTIFICATION_CATEGORIES: readonly NotificationCategory[] = [
   'announcement',
   'unit_confirmed',
   'kpi_updated',
+  'action_verify',
 ] as const;
 
 export const NOTIFICATION_CATEGORY_META: Record<
@@ -43,6 +44,10 @@ export const NOTIFICATION_CATEGORY_META: Record<
   kpi_updated: {
     label: 'KPI updates',
     description: 'When a unit or department KPI target or progress value is updated.',
+  },
+  action_verify: {
+    label: 'Action point check-ins',
+    description: 'When an issue you raised is marked Done and needs your verification.',
   },
 };
 

@@ -82,7 +82,7 @@ export function LandingPageView({ onGetStarted, onSignIn }: LandingPageViewProps
             : 'bg-[#0A0A0A]/45 backdrop-blur-md border-b border-white/[0.06]'
         }`}
       >
-        <div className="max-w-6xl mx-auto h-16 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-4">
+        <div className="max-w-[1280px] mx-auto h-16 lg:h-[72px] px-4 sm:px-6 lg:px-10 xl:px-12 flex items-center justify-between gap-4">
           {/* Left: Brand */}
           <a
             href="#top"
@@ -141,7 +141,7 @@ export function LandingPageView({ onGetStarted, onSignIn }: LandingPageViewProps
       {/* HERO SECTION */}
       <section
         id="top"
-        className="relative pt-28 pb-16 sm:pt-32 sm:pb-24 px-4 sm:px-6 lg:px-10 overflow-hidden"
+        className="relative pt-28 pb-16 sm:pt-32 sm:pb-24 lg:pt-32 lg:pb-28 lg:min-h-[calc(100vh-1rem)] lg:flex lg:items-center px-4 sm:px-6 lg:px-10 xl:px-12 overflow-hidden"
       >
         {/* Soft Yellow Ambient Glows */}
         <div
@@ -153,7 +153,7 @@ export function LandingPageView({ onGetStarted, onSignIn }: LandingPageViewProps
           className="pointer-events-none absolute bottom-[-120px] right-[-80px] w-[420px] h-[420px] rounded-full bg-[#FFC20E]/10 blur-[120px]"
         />
 
-        <div className="relative z-10 max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+        <div className="relative z-10 w-full max-w-[1280px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 xl:gap-16 items-center">
           {/* Left Hero Copy */}
           <motion.div
             initial={{ opacity: 0, y: 16 }}
@@ -212,7 +212,7 @@ export function LandingPageView({ onGetStarted, onSignIn }: LandingPageViewProps
           >
             <div
               data-testid="landing-dashboard-mock"
-              className="w-full max-w-[490px] rounded-[24px] bg-white/[0.06] backdrop-blur-xl border border-white/15 p-5 sm:p-6 shadow-[0_28px_72px_rgba(0,0,0,0.62)] space-y-4"
+              className="w-full max-w-[520px] rounded-[24px] bg-white/[0.06] backdrop-blur-xl border border-white/15 p-5 sm:p-6 lg:p-7 shadow-[0_28px_72px_rgba(0,0,0,0.62)] space-y-4"
             >
               {/* Mock Top Bar */}
               <div className="flex items-center justify-between gap-3">
@@ -353,8 +353,8 @@ export function LandingPageView({ onGetStarted, onSignIn }: LandingPageViewProps
       {/* LAZY-LOADED BELOW-THE-FOLD SECTIONS */}
       <Suspense
         fallback={
-          <div className="bg-[#FAFAF7] py-20 px-6">
-            <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="bg-[#FAFAF7] py-20 px-4 sm:px-6 lg:px-10 xl:px-12">
+            <div className="max-w-[1280px] mx-auto grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
               {[1, 2, 3, 4].map((n) => (
                 <div key={n} className="h-56 rounded-[20px] skeleton-shimmer" />
               ))}

@@ -11,9 +11,20 @@ import {
   getLagosWallClock,
   getNextUpcomingService,
 } from './schedule.ts';
+import {
+  ACTION_CATEGORY_LABELS,
+  ACTION_STATUS_META,
+  buildRecurringIssueThreads,
+  canViewActionItem,
+  formatRelativeAge,
+  isActionItemOpen,
+  sanitizeActionItemForViewer,
+} from './actionPoints.ts';
 import type {
+  ActionItem,
   KpiRecord,
   MinistryUnit,
+  PackingTemplate,
   RosterEntry,
   RuleRecord,
   ServiceSchedule,
@@ -162,6 +173,9 @@ export interface BuildSyncContextInput {
   tasks: readonly TaskItem[];
   unitKpis: readonly KpiRecord[];
   hodKpis: readonly KpiRecord[];
+  actionItems?: readonly ActionItem[];
+  myAuthoredActionItemIds?: readonly string[];
+  packingTemplates?: readonly PackingTemplate[];
   question: string;
   now?: Date;
 }
@@ -224,6 +238,9 @@ export function buildSyncContext(input: BuildSyncContextInput): BuildSyncContext
     tasks,
     unitKpis,
     hodKpis,
+    actionItems = [],
+    myAuthoredActionItemIds = [],
+    packingTemplates = [],
     question,
     now = new Date(),
   } = input;
@@ -260,6 +277,10 @@ export function buildSyncContext(input: BuildSyncContextInput): BuildSyncContext
     /\b(task|tasks|checklist|todo|to-do|due|doing|week|done)\b/.test(normalizedQ);
   const wantsUnassigned =
     /\b(unassigned|open|missing|gap|gaps|vacant|coverage|lead|who is missing)\b/.test(
+      normalizedQ,
+    );
+  const wantsActionItems =
+    /\b(issue|issues|action|actions|point|points|recurring|repeat|before|equalizer|eq|mic|hum|buzz|fault|broken|fix|fixed|review|history|open)\b/.test(
       normalizedQ,
     );
 
@@ -655,6 +676,128 @@ export function buildSyncContext(input: BuildSyncContextInput): BuildSyncContext
     );
   }
 
+  // 9. Permission-Scoped, Strictly Anonymized Action Points & Recurring History
+  if (actionItems.length > 0 && wantsActionItems) {
+    const visibleActions = actionItems
+      .filter((item) => canViewActionItem(profile, item, myAuthoredActionItemIds))
+      .map((item) => sanitizeActionItemForViewer(item, 'member'));
+    // Note: pass 'member' role to sanitizeActionItemForViewer so Sync NEVER receives
+    // private anonymous author identities even for Admins.
+    const recurringThreads = buildRecurringIssueThreads(visibleActions);
+    const threadByKey = new Map(recurringThreads.map((t) => [t.threadId, t]));
+
+    const rankedActions = visibleActions
+      .map((item) => {
+        const unitName = getUnitName(item.unitId, units);
+        const catLabel = ACTION_CATEGORY_LABELS[item.category] ?? item.category;
+        const textScore = scoreTextMatch(
+          tokens,
+          `${item.text} ${item.equipmentTag} ${catLabel} ${unitName} ${(item.tags || []).join(' ')} ${item.eventLabel}`,
+        );
+        const openBonus = isActionItemOpen(item.status) ? 2 : 0;
+        const repeatBonus =
+          item.linkedThreadId && threadByKey.has(item.linkedThreadId) ? 2 : 0;
+        return { item, score: textScore + openBonus + repeatBonus, textScore };
+      })
+      .filter((x) => x.textScore > 0 || isActionItemOpen(x.item.status))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+
+    for (const { item } of rankedActions) {
+      const unitName = getUnitName(item.unitId, units);
+      const statusLabel = ACTION_STATUS_META[item.status]?.label ?? item.status;
+      const catLabel = ACTION_CATEGORY_LABELS[item.category] ?? item.category;
+      const thread = threadByKey.get(item.linkedThreadId || item.id);
+      const id = `action:${item.id}`;
+      const shortTitle = item.text.length > 32 ? `${item.text.slice(0, 30).trim()}…` : item.text;
+      const label = `${shortTitle} (${statusLabel})`;
+      const reporterLabel = item.isAnonymous ? 'Anonymous' : item.reporterDisplayName || 'Team member';
+      const content = [
+        `Action Point (${unitName}) | Status: ${statusLabel} | Severity: ${item.severity.toUpperCase()} | Category: ${catLabel}`,
+        `Issue: ${item.text}`,
+        item.equipmentTag ? `Equipment/Location: ${item.equipmentTag}` : '',
+        `Event: ${item.eventLabel} (${item.eventDate}) | Reported: ${formatRelativeAge(item.createdAt, now)} by ${reporterLabel}`,
+        item.ownerName ? `Owner: ${item.ownerName}` : 'Owner: Unassigned',
+        item.dueDate ? `Due Date: ${item.dueDate}` : '',
+        item.resolutionNote ? `Resolution Note: ${item.resolutionNote}` : '',
+        thread ? `Recurring History: ${thread.timelineSummary}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      pushItem(
+        { id, kind: 'action_item', label, content },
+        {
+          id,
+          kind: 'action_item',
+          label,
+          subtitle: `${unitName} · ${statusLabel}`,
+          targetTab: 'actions',
+          targetItemId: item.id,
+          unitId: item.unitId,
+          detailTitle: item.equipmentTag ? `${item.equipmentTag}: ${item.text}` : item.text,
+          detailMeta: `${unitName} · ${statusLabel} · ${catLabel}${item.ownerName ? ` · Owner: ${item.ownerName}` : ''}`,
+          detailBody: [
+            item.text,
+            item.suggestedFix ? `Suggested fix: ${item.suggestedFix}` : '',
+            item.resolutionNote ? `Resolution: ${item.resolutionNote}` : '',
+            thread ? `Recurring history: ${thread.timelineSummary}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+        },
+      );
+    }
+  }
+
+  // 10. Permission-Scoped Saved Packing Lists
+  if (packingTemplates.length > 0 && wantsRoster) {
+    const visibleTemplates = packingTemplates
+      .filter((tpl) => isAdminOrHod || tpl.unitId === profile.unitId)
+      .slice(0, 4);
+
+    for (const tpl of visibleTemplates) {
+      const unitName = getUnitName(tpl.unitId, units);
+      const id = `packing:${tpl.id}`;
+      const itemLines = tpl.items
+        .slice(0, 24)
+        .map(
+          (it) =>
+            `${it.quantity > 1 ? `${it.quantity}x ` : ''}${it.name}${it.container ? ` (${it.container})` : ''}${it.rememberNote ? ` [Remember: ${it.rememberNote}]` : ''}`,
+        );
+      const content = [
+        `Packing List: ${tpl.title} (${unitName})`,
+        `Items (${tpl.items.length}): ${itemLines.join('; ')}`,
+        tpl.doNotBring.length > 0 ? `DO NOT BRING: ${tpl.doNotBring.join(', ')}` : '',
+        tpl.notes ? `Notes: ${tpl.notes}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      pushItem(
+        { id, kind: 'packing_template', label: `${tpl.title} (Packing List)`, content },
+        {
+          id,
+          kind: 'packing_template',
+          label: `${tpl.title} (Packing List)`,
+          subtitle: `${unitName} · ${tpl.items.length} items`,
+          targetTab: 'rosters',
+          targetItemId: tpl.id,
+          unitId: tpl.unitId,
+          detailTitle: tpl.title,
+          detailMeta: `${unitName} · ${tpl.items.length} items`,
+          detailBody: [
+            tpl.doNotBring.length > 0 ? `Do not bring: ${tpl.doNotBring.join(', ')}` : '',
+            tpl.notes || '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          detailBullets: itemLines,
+        },
+      );
+    }
+  }
+
   const contextText = items
     .map((item) => `[SOURCE_ID: ${item.id} | LABEL: ${item.label}]\n${item.content}`)
     .join('\n\n---\n\n');
@@ -1039,10 +1182,23 @@ export function buildSyncSessionFingerprint(input: {
   tasks: readonly TaskItem[];
   unitKpis: readonly KpiRecord[];
   hodKpis: readonly KpiRecord[];
+  actionItems?: readonly ActionItem[];
+  packingTemplates?: readonly PackingTemplate[];
   nowDateKey: string;
 }): string {
-  const { profile, services, rosterEntries, sops, rules, tasks, unitKpis, hodKpis, nowDateKey } =
-    input;
+  const {
+    profile,
+    services,
+    rosterEntries,
+    sops,
+    rules,
+    tasks,
+    unitKpis,
+    hodKpis,
+    actionItems = [],
+    packingTemplates = [],
+    nowDateKey,
+  } = input;
   const raw = [
     profile.uid,
     profile.role,
@@ -1058,6 +1214,10 @@ export function buildSyncSessionFingerprint(input: {
     profile.role === 'member'
       ? 'no-hod'
       : hodKpis.map((k) => `${k.id}:${k.currentValue}:${k.isArchived}`).join(','),
+    actionItems
+      .map((a) => `${a.id}:${a.status}:${a.severity}:${a.linkedThreadId || ''}:${a.reopenCount || 0}`)
+      .join(','),
+    packingTemplates.map((p) => `${p.id}:${p.items.length}:${p.doNotBring.length}`).join(','),
   ].join('|');
   return hashStringFnv1a(raw);
 }
@@ -1077,6 +1237,8 @@ export class SyncSessionContextCache {
       tasks: input.tasks,
       unitKpis: input.unitKpis,
       hodKpis: input.profile.role === 'member' ? [] : input.hodKpis,
+      actionItems: input.actionItems,
+      packingTemplates: input.packingTemplates,
       nowDateKey: getLagosDateKey(now),
     });
 

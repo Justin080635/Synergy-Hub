@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0A0A0A"/>
+  <!-- Subtle warm radial glow behind the mark -->
+  <defs>
+    <radialGradient id="synergyGlow" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#FFC20E" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFC20E" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="256" cy="256" r="220" fill="url(#synergyGlow)"/>
+  <!-- Yellow Sync Mark: two bold looping arrows forming an open "S" orbit + central signal pulse -->
+  <g transform="translate(56 56) scale(10)" stroke="#FFC20E" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9.6 19.2C9.9 12.6 14.5 8.2 20.6 8.2C24.4 8.2 27.6 9.8 29.5 12.5" stroke-width="2.8"/>
+    <path d="M25.6 12.6L29.8 12.9L29.7 8.7" stroke-width="2.6"/>
+    <path d="M30.4 20.8C30.1 27.4 25.5 31.8 19.4 31.8C15.6 31.8 12.4 30.2 10.5 27.5" stroke-width="2.8"/>
+    <path d="M14.4 27.4L10.2 27.1L10.3 31.3" stroke-width="2.6"/>
+    <path d="M13.5 20H16.6L18.5 15.2L20.8 24.8L22.8 17.6L24.2 20H26.5" stroke-width="2.6"/>
+  </g>
+</svg>

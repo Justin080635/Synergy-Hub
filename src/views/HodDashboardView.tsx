@@ -5,6 +5,7 @@ import {
   BarChart3,
   CalendarClock,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Download,
   Edit3,
@@ -12,6 +13,7 @@ import {
   Megaphone,
   Minus,
   Plus,
+  QrCode,
   TrendingDown,
   TrendingUp,
   UserCheck,
@@ -21,6 +23,17 @@ import { AnnouncementsCarousel } from '../components/AnnouncementsCarousel';
 import { BirthdaysThisMonthCard } from '../components/BirthdaysThisMonthCard';
 import { KpiOversightCard } from '../components/KpiOversightCard';
 import { MemberLeaderSheet } from '../components/MemberLeaderSheet';
+import { AttendanceHistoryCard } from '../components/operations/AttendanceHistoryCard';
+import { HodReportsDashboard } from '../components/operations/HodReportsDashboard';
+import { PostServiceReportModal } from '../components/operations/PostServiceReportModal';
+import { QrCheckInModal } from '../components/operations/QrCheckInModal';
+import { ShoutOutsCarousel } from '../components/shoutouts/ShoutOutsCarousel';
+import { TeamTrainingMatrix } from '../components/training/TeamTrainingMatrix';
+import {
+  ConsoleLiveFeedbackFeed,
+  LeaderDutyStatusBoard,
+  RecordingPipelineBoard,
+} from '../components/duties';
 import {
   Avatar,
   BottomSheet,
@@ -103,6 +116,7 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
     deleteAnnouncement,
     addLeaderMemberNote,
     deleteLeaderMemberNote,
+    setRosterSection,
     notify,
   } = useAuth();
 
@@ -116,6 +130,10 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
 
   // Member profile & leader notes sheet
   const [selectedMember, setSelectedMember] = useState<UserProfile | null>(null);
+
+  // Feature Batch A Modals (QR Check-In + Post-Service Report)
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   // Assign / Edit Duty sheet
   const [dutySheetOpen, setDutySheetOpen] = useState(false);
@@ -414,7 +432,7 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
         onClick={() =>
           setFilterUnit((prev) => (prev === unitId ? 'all' : unitId))
         }
-        className={`w-full text-left rounded-[16px] p-4 border transition-all duration-200 flex flex-col justify-between gap-4 min-h-[192px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A0A0A] ${
+        className={`w-full text-left rounded-[16px] p-5 border transition-all duration-200 flex flex-col justify-between gap-4 min-h-[196px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A0A0A] ${
           theme?.kpiCardAccentClass ?? 'bg-white'
         } ${
           isSelected
@@ -429,7 +447,7 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
               label={theme?.shortName ?? unitName}
               size="sm"
             />
-            <p className="text-sm font-extrabold text-[#0A0A0A] leading-snug truncate">
+            <p className="text-sm font-extrabold text-[#0A0A0A] leading-snug">
               {unitName}
             </p>
             <p className="text-xs text-[#5C5C5C]">
@@ -483,11 +501,11 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
   };
 
   return (
-    <div className="space-y-7" data-testid="hod-dashboard">
+    <div className="space-y-7 lg:space-y-8" data-testid="hod-dashboard">
       {/* 1. Department Oversight Hero */}
       <motion.section custom={0} initial="hidden" animate="visible" variants={FADE_UP}>
         <HeroDarkCard>
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6">
             <div className="space-y-2.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Chip tone="yellow">{ROLE_LABELS[profile.role]}</Chip>
@@ -522,11 +540,31 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
               <Button
                 variant="primary"
                 size="sm"
+                data-testid="hod-qr-checkin-btn"
+                onClick={() => setQrModalOpen(true)}
+                leftIcon={<QrCode className="w-4 h-4" aria-hidden="true" />}
+              >
+                QR Check-In
+              </Button>
+              <Button
+                variant="outlined"
+                size="sm"
+                data-testid="hod-post-service-report-btn"
+                onClick={() => setReportModalOpen(true)}
+                className="bg-white/10 border-white/25 text-white hover:bg-white/20"
+                leftIcon={<ClipboardList className="w-4 h-4" aria-hidden="true" />}
+              >
+                Post-Service Report
+              </Button>
+              <Button
+                variant="outlined"
+                size="sm"
                 data-testid="hod-post-announcement-btn"
                 onClick={() => setAnnSheetOpen(true)}
+                className="bg-white/10 border-white/25 text-white hover:bg-white/20"
                 leftIcon={<Megaphone className="w-4 h-4" aria-hidden="true" />}
               >
-                Post announcement
+                Announce
               </Button>
               <Button
                 variant="outlined"
@@ -566,8 +604,8 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
             )}
           </div>
 
-          {/* Desktop 4-column grid */}
-          <div className="hidden lg:grid lg:grid-cols-4 gap-4">
+          {/* Desktop 2-col on laptop, 4-col on wide PC */}
+          <div className="hidden lg:grid lg:grid-cols-2 xl:grid-cols-4 gap-5">
             {fourUnitCards.map(renderUnitSummaryCard)}
           </div>
 
@@ -628,7 +666,7 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
               />
             </Card>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
               {visibleHodKpis.map((kpi) => (
                 <KpiOversightCard
                   key={kpi.id}
@@ -878,6 +916,42 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
             </div>
           </div>
         </Card>
+      </motion.section>
+
+      {/* 4a. Live Duty Status, Recording Pipelines & Live QC Feedback Feed */}
+      <motion.section custom={3.25} initial="hidden" animate="visible" variants={FADE_UP} className="space-y-6">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+          <LeaderDutyStatusBoard unitFilter={filterUnit} compact />
+          <ConsoleLiveFeedbackFeed
+            compact
+            onOpenFullFeed={() => {
+              setRosterSection('live_feed');
+              onNavigate('rosters');
+            }}
+          />
+        </div>
+        <RecordingPipelineBoard
+          compact
+          onOpenFullBoard={() => {
+            setRosterSection('pipeline');
+            onNavigate('rosters');
+          }}
+        />
+      </motion.section>
+
+      {/* 4b. Aggregated Post-Service Reports, Recurring Issues & Department Attendance */}
+      <motion.section custom={3.5} initial="hidden" animate="visible" variants={FADE_UP} className="space-y-6">
+        <HodReportsDashboard onNewReport={() => setReportModalOpen(true)} />
+        <AttendanceHistoryCard
+          scope="all"
+          onOpenCheckIn={() => setQrModalOpen(true)}
+        />
+      </motion.section>
+
+      {/* 4c. Cross-Unit Team Training Matrix & Department Shout-Outs */}
+      <motion.section custom={3.75} initial="hidden" animate="visible" variants={FADE_UP} className="space-y-6">
+        <TeamTrainingMatrix allowUnitSwitch />
+        <ShoutOutsCarousel mode="carousel" />
       </motion.section>
 
       {/* 5. Department Announcements */}
@@ -1386,6 +1460,17 @@ export function HodDashboardView({ onNavigate }: HodDashboardViewProps) {
           </div>
         </form>
       </BottomSheet>
+
+      {/* Feature Batch A Modals (Mounted at view root) */}
+      <QrCheckInModal
+        open={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        mode="leader"
+      />
+      <PostServiceReportModal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+      />
     </div>
   );
 }

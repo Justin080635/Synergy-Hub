@@ -20,13 +20,29 @@ import {
   normalizeSyncQuestion,
   tokenizeForRetrieval,
 } from './syncRetrieval.ts';
+import {
+  ACTION_CATEGORY_LABELS,
+  ACTION_SEVERITY_META,
+  ACTION_STATUS_META,
+  buildRecurringIssueThreads,
+  canViewActionItem,
+  formatRelativeAge,
+  isActionItemOpen,
+  sanitizeActionItemForViewer,
+} from './actionPoints.ts';
 import type {
+  ActionItem,
+  ActionItemSeverity,
+  ActionItemStatus,
   KpiRecord,
   MinistryUnit,
+  PackingTemplate,
   RosterEntry,
   RuleRecord,
   ServiceSchedule,
   SopRecord,
+  SyncActionItemRow,
+  SyncActionItemsBlock,
   SyncClarification,
   SyncContactBlock,
   SyncContextItem,
@@ -41,6 +57,7 @@ import type {
   SyncStructuredReply,
   SyncWarningBlock,
   TaskItem,
+  UnitSlug,
   UserProfile,
 } from '../types/synergy.ts';
 
@@ -507,6 +524,59 @@ export function sanitizeSyncBlock(
       };
     }
 
+    case 'action_items': {
+      const rawItems = Array.isArray(raw.items) ? raw.items : [];
+      const validStatuses = new Set<ActionItemStatus>([
+        'new',
+        'in_review',
+        'planned',
+        'done',
+        'verified',
+        'wont_do',
+      ]);
+      const validSeverities = new Set<ActionItemSeverity>(['low', 'medium', 'high']);
+      const validUnits = new Set<UnitSlug>([
+        'console',
+        'maintenance-electrical',
+        'audio-editing',
+        'quality-control',
+      ]);
+      const items: SyncActionItemRow[] = rawItems
+        .slice(0, 8)
+        .map((it, idx) => {
+          const rec = (it && typeof it === 'object' ? it : {}) as Record<string, unknown>;
+          const text = cleanStr(rec.text, 220);
+          if (!text) return null;
+          const rawStatus = cleanStr(rec.status, 24) as ActionItemStatus;
+          const rawSev = cleanStr(rec.severity, 16) as ActionItemSeverity;
+          const rawUnit = cleanStr(rec.unitId, 32) as UnitSlug;
+          return {
+            id: cleanStr(rec.id, 80) || `act-${idx + 1}`,
+            text,
+            unitId: validUnits.has(rawUnit) ? rawUnit : 'console',
+            unitName: cleanStr(rec.unitName, 60) || 'Technical Team',
+            status: validStatuses.has(rawStatus) ? rawStatus : 'new',
+            severity: validSeverities.has(rawSev) ? rawSev : 'medium',
+            categoryLabel: cleanStr(rec.categoryLabel, 48) || 'Action point',
+            equipmentTag: cleanStr(rec.equipmentTag, 80) || undefined,
+            ownerName: cleanStr(rec.ownerName, 60) || undefined,
+            dueDate: cleanStr(rec.dueDate, 20) || undefined,
+            ageLabel: cleanStr(rec.ageLabel, 24) || 'Recent',
+            repeatSummary: cleanStr(rec.repeatSummary, 160) || undefined,
+            sourceId: cleanOptionalSourceId(rec.sourceId, validSourceIds) ?? sourceId,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      if (items.length === 0) return null;
+      return {
+        type: 'action_items',
+        title: cleanStr(raw.title, 100) || 'Action points',
+        subtitle: cleanStr(raw.subtitle, 120) || undefined,
+        items,
+        sourceId,
+      };
+    }
+
     case 'text': {
       const body = cleanStr(raw.body, 600);
       if (!body) return null;
@@ -546,6 +616,15 @@ export function structuredReplyToPlainText(reply: SyncStructuredReply): string {
       parts.push(`Contact ${block.name} (${block.unitName}).`);
     } else if (block.type === 'warning') {
       parts.push(`Important: ${block.body}`);
+    } else if (block.type === 'action_items') {
+      parts.push(
+        `${block.title}:\n${block.items
+          .map(
+            (i) =>
+              `- [${ACTION_STATUS_META[i.status]?.label ?? i.status}] ${i.text}${i.repeatSummary ? ` (${i.repeatSummary})` : ''}`,
+          )
+          .join('\n')}`,
+      );
     } else if (block.type === 'text') {
       parts.push(block.body);
     }
@@ -660,6 +739,9 @@ export interface StructuredSyncBuildInput {
   tasks: readonly TaskItem[];
   unitKpis: readonly KpiRecord[];
   hodKpis: readonly KpiRecord[];
+  actionItems?: readonly ActionItem[];
+  myAuthoredActionItemIds?: readonly string[];
+  packingTemplates?: readonly PackingTemplate[];
   contextItems: readonly SyncContextItem[];
   sourceLookup: Record<string, SyncSourceRef>;
   now?: Date;
@@ -1001,6 +1083,229 @@ export function tryStructuredInstantLookup(
   const q = normalizeSyncQuestion(question);
   if (!q || hasHistory || q.length > 100) return null;
 
+  // 0. Action Points & Recurring Issues Instant Structured Lookup (strictly permission-scoped & anonymized)
+  const actionItemsList = input.actionItems ?? [];
+  const myAuthoredIds = input.myAuthoredActionItemIds ?? [];
+  const asksActionHistory =
+    /\b(come up before|came up before|happened before|seen before|raised before|recurring|repeat issue|repeat issues|before)\b/.test(
+      q,
+    ) && /\b(issue|issues|action|point|equalizer|eq|mic|hum|buzz|fault|problem|cable|amp|power|speaker|monitor|console|mixer|recorder|stream|broken)\b/.test(q);
+  const asksOpenIssues =
+    /\b(open|still open|pending|unresolved|waiting)\b/.test(q) &&
+    /\b(issue|issues|action|actions|point|points|item|items|fault|faults|problem|problems)\b/.test(q);
+  const asksRecurringDashboard =
+    /\b(recurring|repeat|repeating)\b/.test(q) &&
+    /\b(issue|issues|action|actions|point|points|problem|problems|fault|faults)\b/.test(q);
+
+  if (asksActionHistory || asksOpenIssues || asksRecurringDashboard) {
+    const isAdminOrHod = profile.role === 'admin' || profile.role === 'hod';
+
+    // Detect if a specific unit was named in the question
+    const mentionedUnit: UnitSlug | null = /\bconsole\b/.test(q)
+      ? 'console'
+      : /\b(maintenance|electrical|power)\b/.test(q)
+        ? 'maintenance-electrical'
+        : /\b(audio editing|editing|podcast|mastering)\b/.test(q)
+          ? 'audio-editing'
+          : /\b(quality control|qc|quality)\b/.test(q)
+            ? 'quality-control'
+            : null;
+
+    // Strict permission boundary: members & unit heads cannot query another unit's issues
+    if (mentionedUnit && !isAdminOrHod && profile.unitId !== mentionedUnit) {
+      return {
+        intro: SYNC_FALLBACK_MESSAGE,
+        blocks: [],
+        followUps: ['What issues are still open?', 'Has the equalizer issue come up before?'],
+        clarification: null,
+        citedSourceIds: [],
+        unanswered: true,
+      };
+    }
+
+    // Filter to items the viewer is allowed to see, and NEVER expose anonymous authors
+    const visibleItems = actionItemsList
+      .filter((item) => canViewActionItem(profile, item, myAuthoredIds))
+      .map((item) => sanitizeActionItemForViewer(item, 'member'));
+
+    const scopedItems = mentionedUnit
+      ? visibleItems.filter((item) => item.unitId === mentionedUnit)
+      : visibleItems;
+
+    const recurringThreads = buildRecurringIssueThreads(scopedItems);
+    const threadByKey = new Map(recurringThreads.map((t) => [t.threadId, t]));
+
+    const toRow = (item: ActionItem): SyncActionItemRow => {
+      const thread = threadByKey.get(item.linkedThreadId || item.id);
+      return {
+        id: item.id,
+        text: item.text,
+        unitId: item.unitId,
+        unitName: getUnitName(item.unitId, units),
+        status: item.status,
+        severity: item.severity,
+        categoryLabel: ACTION_CATEGORY_LABELS[item.category] ?? item.category,
+        equipmentTag: item.equipmentTag || undefined,
+        ownerName: item.ownerName || undefined,
+        dueDate: item.dueDate || undefined,
+        ageLabel: formatRelativeAge(item.createdAt, now),
+        repeatSummary: thread?.timelineSummary,
+        sourceId: `action:${item.id}`,
+      };
+    };
+
+    if (asksActionHistory && !asksOpenIssues) {
+      const genericHistoryWords = new Set([
+        'has', 'have', 'had', 'issue', 'issues', 'problem', 'problems', 'come', 'came', 'up',
+        'before', 'ever', 'happened', 'raised', 'seen', 'any', 'earlier', 'past', 'history',
+        'recurring', 'repeat', 'repeating', 'times', 'been', 'action', 'point', 'points',
+        'console', 'maintenance', 'electrical', 'audio', 'editing', 'quality', 'control',
+      ]);
+      const topicTokens = tokenizeForRetrieval(question).filter(
+        (t) => !genericHistoryWords.has(t),
+      );
+      const expandedTokens = topicTokens.flatMap((t) =>
+        t === 'eq' ? ['eq', 'equalizer'] : t === 'equalizer' ? ['equalizer', 'eq'] : [t],
+      );
+
+      const matchedItems =
+        expandedTokens.length > 0
+          ? scopedItems.filter((item) => {
+              const hay = `${item.text} ${item.equipmentTag} ${(item.tags || []).join(' ')} ${item.resolutionNote || ''}`.toLowerCase();
+              return expandedTokens.some((tok) => hay.includes(tok));
+            })
+          : recurringThreads.flatMap((t) => t.items);
+
+      if (matchedItems.length === 0) {
+        const topicLabel = topicTokens.length > 0 ? topicTokens.join(' ') : 'that issue';
+        return {
+          intro: `I didn't find any earlier reports matching "${topicLabel}" in the action points you can view.`,
+          blocks: [],
+          followUps: ['What issues are still open?', 'Show recurring issues'],
+          clarification: null,
+          citedSourceIds: [],
+          unanswered: false,
+        };
+      }
+
+      // Group matched items by thread to compute repeat count accurately
+      const matchedThread = recurringThreads.find((t) =>
+        t.items.some((ti) => matchedItems.some((m) => m.id === ti.id)),
+      );
+      const sortedMatched = [...matchedItems]
+        .sort((a, b) => (b.eventDate || '').localeCompare(a.eventDate || ''))
+        .slice(0, 5);
+      const rows = sortedMatched.map(toRow);
+      const countText = matchedThread
+        ? `Yes — this came up ${matchedThread.count} times (${matchedThread.timelineSummary}).`
+        : matchedItems.length >= 2
+          ? `Yes — I found ${matchedItems.length} related reports in your visible history.`
+          : `I found 1 earlier report matching that in your visible history.`;
+
+      const block: SyncActionItemsBlock = {
+        type: 'action_items',
+        title: matchedThread?.equipmentTag
+          ? `${matchedThread.equipmentTag} history`
+          : 'Matching issue history',
+        subtitle: matchedThread?.timelineSummary ?? `${matchedItems.length} report(s) found`,
+        items: rows,
+        sourceId: `action:${sortedMatched[0].id}`,
+      };
+
+      return {
+        intro: countText,
+        blocks: [block],
+        followUps: ['What issues are still open?', 'Show my SOP'],
+        clarification: null,
+        citedSourceIds: sortedMatched
+          .map((m) => `action:${m.id}`)
+          .filter((id) => Boolean(sourceLookup[id])),
+        unanswered: false,
+      };
+    }
+
+    if (asksRecurringDashboard && !asksOpenIssues) {
+      if (recurringThreads.length === 0) {
+        return {
+          intro: 'No recurring issues have been flagged in the action points you can view.',
+          blocks: [],
+          followUps: ['What issues are still open?'],
+          clarification: null,
+          citedSourceIds: [],
+          unanswered: false,
+        };
+      }
+      const latestPerThread = recurringThreads
+        .slice(0, 5)
+        .map((t) => t.items[t.items.length - 1]);
+      const block: SyncActionItemsBlock = {
+        type: 'action_items',
+        title: mentionedUnit
+          ? `Recurring issues · ${getUnitName(mentionedUnit, units)}`
+          : 'Recurring issues',
+        subtitle: `${recurringThreads.length} repeat thread${recurringThreads.length === 1 ? '' : 's'} tracked`,
+        items: latestPerThread.map(toRow),
+        sourceId: `action:${latestPerThread[0].id}`,
+      };
+      return {
+        intro: `Here ${recurringThreads.length === 1 ? 'is 1 recurring issue' : `are ${recurringThreads.length} recurring issues`} in your scope:`,
+        blocks: [block],
+        followUps: ['What issues are still open?', 'Has the equalizer issue come up before?'],
+        clarification: null,
+        citedSourceIds: latestPerThread
+          .map((m) => `action:${m.id}`)
+          .filter((id) => Boolean(sourceLookup[id])),
+        unanswered: false,
+      };
+    }
+
+    // Open issues query ("What issues are still open for Console?")
+    const openItems = scopedItems
+      .filter((item) => isActionItemOpen(item.status))
+      .sort(
+        (a, b) =>
+          ACTION_SEVERITY_META[b.severity].weight - ACTION_SEVERITY_META[a.severity].weight ||
+          (b.eventDate || '').localeCompare(a.eventDate || ''),
+      );
+
+    const scopeLabel = mentionedUnit
+      ? getUnitName(mentionedUnit, units)
+      : isAdminOrHod
+        ? 'all units'
+        : getUnitName(profile.unitId, units);
+
+    if (openItems.length === 0) {
+      return {
+        intro: `Nothing waiting for ${scopeLabel}. Great setup, team.`,
+        blocks: [],
+        followUps: ['Has the equalizer issue come up before?', 'When and where is setup?'],
+        clarification: null,
+        citedSourceIds: [],
+        unanswered: false,
+      };
+    }
+
+    const topOpen = openItems.slice(0, 6);
+    const block: SyncActionItemsBlock = {
+      type: 'action_items',
+      title: `Open issues · ${scopeLabel}`,
+      subtitle: `${openItems.length} open item${openItems.length === 1 ? '' : 's'} awaiting review or fix`,
+      items: topOpen.map(toRow),
+      sourceId: `action:${topOpen[0].id}`,
+    };
+
+    return {
+      intro: `There ${openItems.length === 1 ? 'is 1 open issue' : `are ${openItems.length} open issues`} for ${scopeLabel}:`,
+      blocks: [block],
+      followUps: ['Has the equalizer issue come up before?', 'When and where is setup?'],
+      clarification: null,
+      citedSourceIds: topOpen
+        .map((m) => `action:${m.id}`)
+        .filter((id) => Boolean(sourceLookup[id])),
+      unanswered: false,
+    };
+  }
+
   // Ambiguous setup question ("How do I set up?") -> immediate clarification chips
   const procType = detectProcedureEventType(question);
   if (procType === 'ambiguous') {
@@ -1102,6 +1407,60 @@ export function tryStructuredInstantLookup(
 
   // 4. What should I pack?
   if (/\b(what should i pack|what am i packing|my packing|packing list|what to pack|what do i pack|show packing)\b/.test(q)) {
+    const matchingTemplates = (input.packingTemplates ?? []).filter(
+      (tpl) =>
+        profile.role === 'admin' ||
+        profile.role === 'hod' ||
+        tpl.unitId === profile.unitId,
+    );
+    const activeTpl =
+      matchingTemplates.find((tpl) => tpl.unitId === profile.unitId) ??
+      matchingTemplates[0] ??
+      null;
+
+    if (activeTpl) {
+      const blocks: SyncReplyBlock[] = [
+        {
+          type: 'packing',
+          title: activeTpl.title,
+          templateId: activeTpl.id,
+          items: activeTpl.items.map(
+            (it) =>
+              `${it.quantity > 1 ? `${it.quantity}x ` : ''}${it.name}${it.container ? ` (${it.container})` : ''}`,
+          ),
+          assignedTo: myRoster?.assignedUserName || profile.displayName,
+          packingTime: myRoster?.packingTime
+            ? formatTime12Hour(myRoster.packingTime)
+            : 'Check roster',
+          packingVenue: myRoster?.packingVenue || 'Tech Store',
+          setupLocation: myRoster?.setupLocation,
+          doNotBring: activeTpl.doNotBring,
+          rememberNotes: activeTpl.items
+            .filter((it) => it.rememberNote.trim().length > 0)
+            .map((it) => `${it.name}: ${it.rememberNote}`)
+            .slice(0, 4),
+          containers: Array.from(
+            new Set(activeTpl.items.map((it) => it.container.trim()).filter(Boolean)),
+          ),
+          sourceId: `packing:${activeTpl.id}`,
+        },
+      ];
+      if (myRoster) {
+        blocks.push(buildPersonDutyCard(myRoster, units, now));
+      }
+      return {
+        intro: `Here is "${activeTpl.title}" (${activeTpl.items.length} item${activeTpl.items.length === 1 ? '' : 's'}).`,
+        blocks,
+        followUps: ['How do I set up for Sunday?', 'Who is packing what?', 'When and where is setup?'],
+        clarification: null,
+        citedSourceIds: [
+          `packing:${activeTpl.id}`,
+          ...(myRoster ? [`roster:${myRoster.id}`] : []),
+        ],
+        unanswered: false,
+      };
+    }
+
     if (!myRoster) return null;
     const blocks: SyncReplyBlock[] = [
       buildPackingCard(myRoster, `${getUnitName(myRoster.unitId, units)} packing list`),

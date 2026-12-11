@@ -19,6 +19,9 @@ export type GuardedRoute =
 const PATH_TO_TAB: Record<string, NavTabId> = {
   '/dashboard': 'dashboard',
   '/home': 'dashboard',
+  '/actions': 'actions',
+  '/review': 'actions',
+  '/weekly-review': 'actions',
   '/admin': 'admin',
   '/rosters': 'rosters',
   '/roster': 'rosters',
@@ -34,6 +37,7 @@ const PATH_TO_TAB: Record<string, NavTabId> = {
 
 const TAB_TO_PATH: Record<NavTabId, string> = {
   dashboard: '/dashboard',
+  actions: '/actions',
   admin: '/admin',
   rosters: '/rosters',
   library: '/library',

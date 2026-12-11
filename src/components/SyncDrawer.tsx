@@ -1,26 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   BookOpen,
   CalendarClock,
   ExternalLink,
+  RefreshCw,
   RotateCcw,
   Send,
   ThumbsDown,
   ThumbsUp,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getUnitName } from '../domain/permissions';
 import {
+  type ClassifiedSyncError,
+  classifySyncError,
+  formatSyncTimingLine,
+} from '../domain/syncDiagnostics';
+import {
   MAX_SYNC_HISTORY_TURNS,
   MAX_SYNC_QUESTION_CHARS,
-  SYNC_ERROR_MESSAGE,
   SyncSessionContextCache,
   getSyncQuickActions,
 } from '../domain/syncRetrieval';
-import { askSyncAssistant, fetchSyncQuota } from '../lib/syncApi';
+import {
+  SyncApiError,
+  askSyncAssistant,
+  fetchSyncQuota,
+  recordClientSyncLog,
+} from '../lib/syncApi';
 import type {
   NavTabId,
   SyncChatMessage,
@@ -52,6 +64,7 @@ const TAB_LABELS: Record<NavTabId, string> = {
   dashboard: 'Home',
   admin: 'Admin Panel',
   rosters: 'Service Roster',
+  actions: 'Action Points',
   library: 'SOPs & Rules',
   units: 'Ministry Units',
   kpis: 'Performance KPIs',
@@ -112,8 +125,13 @@ export function SyncDrawer({
     tasks,
     unitKpis,
     hodKpis,
+    actionItems,
+    myAuthoredActionItemIds,
+    packingTemplates,
+    openPackingSection,
     syncDailyLimit,
     isPreviewMode,
+    isOnline,
     previewNowOverrideMs,
     submitSyncFeedback,
     logSyncUnanswered,
@@ -126,7 +144,8 @@ export function SyncDrawer({
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [activeQuestion, setActiveQuestion] = useState('');
   const [cycleSeed, setCycleSeed] = useState(0);
-  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<ClassifiedSyncError | null>(null);
+  const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
   const [activeSource, setActiveSource] = useState<SyncSourceRef | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [sourceLookupMap, setSourceLookupMap] = useState<Record<string, SyncSourceRef>>({});
@@ -193,12 +212,18 @@ export function SyncDrawer({
       tasks,
       unitKpis,
       hodKpis: profile.role === 'member' ? [] : hodKpis,
+      actionItems,
+      myAuthoredActionItemIds,
+      packingTemplates,
       now: nowDate,
     });
     setSourceLookupMap((prev) => ({ ...prev, ...warmed.baseResult.sourceLookup }));
   }, [
+    actionItems,
     hodKpis,
+    myAuthoredActionItemIds,
     open,
+    packingTemplates,
     previewNowOverrideMs,
     profile,
     rosterEntries,
@@ -298,10 +323,12 @@ export function SyncDrawer({
   };
 
   const handleSend = async (rawText: string) => {
+    if (!isOnline) return;
     const question = rawText.trim().slice(0, MAX_SYNC_QUESTION_CHARS);
     if (!question || sending) return;
 
-    setInlineError(null);
+    setChatError(null);
+    setLastFailedQuestion(null);
     setActiveSource(null);
     setDraft('');
     setActiveQuestion(question);
@@ -309,6 +336,7 @@ export function SyncDrawer({
     setCycleSeed((prev) => prev + 1);
 
     const reqId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const reqStartedPerf = performance.now();
     const userMessage: SyncChatMessage = {
       id: `user-${reqId}`,
       role: 'user',
@@ -346,8 +374,11 @@ export function SyncDrawer({
       }
     };
 
+    let contextFetchMs = 0;
+
     try {
-      // STRICT permission-scoped selective retrieval backed by session prefetch cache
+      // Stage 1: STRICT permission-scoped selective retrieval backed by session prefetch cache
+      const ctxStartPerf = performance.now();
       const nowDate = previewNowOverrideMs ? new Date(previewNowOverrideMs) : new Date();
       const retrieved = contextCacheRef.current.getOrBuildQueryContext({
         profile,
@@ -359,12 +390,17 @@ export function SyncDrawer({
         tasks,
         unitKpis,
         hodKpis: profile.role === 'member' ? [] : hodKpis,
+        actionItems,
+        myAuthoredActionItemIds,
+        packingTemplates,
         question,
         now: nowDate,
       });
+      contextFetchMs = Math.max(0, Math.round(performance.now() - ctxStartPerf));
 
       setSourceLookupMap((prev) => ({ ...prev, ...retrieved.sourceLookup }));
 
+      // Stage 2 & 3: Model call & parse
       const reply = await askSyncAssistant({
         question,
         profile,
@@ -380,9 +416,13 @@ export function SyncDrawer({
         tasks,
         unitKpis,
         hodKpis: profile.role === 'member' ? [] : hodKpis,
+        actionItems,
+        myAuthoredActionItemIds,
+        packingTemplates,
         contextItems: retrieved.contextItems,
         sourceLookup: retrieved.sourceLookup,
         contextHash: retrieved.contextHash,
+        contextFetchMs,
         history: recentHistory,
         now: nowDate,
         onIntro: (intro) => {
@@ -419,6 +459,9 @@ export function SyncDrawer({
         .map((id) => retrieved.sourceLookup[id])
         .filter((s): s is SyncSourceRef => Boolean(s));
 
+      // Stage 4: Render commit timing
+      const renderStartPerf = performance.now();
+
       // Finalize the SAME message ID in-place — zero unmount/remount, zero flicker!
       upsertStreamingAssistant((existing) => ({
         id: assistantMsgId,
@@ -438,17 +481,92 @@ export function SyncDrawer({
       setStreamingMsgId(null);
       setQuota(reply.quota);
 
+      const finalReqId = reply.requestId || reqId;
+      const logFinalTimings = () => {
+        const renderMs = Math.max(1, Math.round(performance.now() - renderStartPerf));
+        const totalMs = Math.max(1, Math.round(performance.now() - reqStartedPerf));
+        const stageTimings = {
+          contextFetchMs: reply.timings?.contextFetchMs ?? contextFetchMs,
+          modelCallMs: reply.timings?.modelCallMs ?? 0,
+          firstTokenMs: reply.timings?.firstTokenMs ?? null,
+          parseMs: reply.timings?.parseMs ?? 0,
+          renderMs,
+          totalMs,
+        };
+        recordClientSyncLog({
+          id: finalReqId,
+          timestamp: new Date().toISOString(),
+          source: 'client',
+          userRole: profile.role,
+          mode: reply.mode,
+          ok: true,
+          timings: stageTimings,
+        });
+        console.info(
+          formatSyncTimingLine(finalReqId, stageTimings, {
+            mode: reply.mode,
+            ok: true,
+          }),
+        );
+      };
+
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => logFinalTimings());
+      } else {
+        logFinalTimings();
+      }
+
       // Log unanswered questions (including missing SOPs) so Admins & HODs know what to add
       if (reply.unanswered) {
         void logSyncUnanswered(question);
       }
     } catch (err) {
-      const msg = err instanceof Error && err.message ? err.message : SYNC_ERROR_MESSAGE;
+      const classified: ClassifiedSyncError =
+        err instanceof SyncApiError
+          ? err.toClassified()
+          : classifySyncError(err instanceof Error ? err.message : String(err));
+      const rawDetail =
+        err instanceof SyncApiError
+          ? err.rawDetail || err.friendlyMessage
+          : err instanceof Error
+            ? err.message
+            : String(err);
+
       if (streamTracker.mounted) {
         setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
       }
       setStreamingMsgId(null);
-      setInlineError(msg);
+      setChatError(classified);
+      setLastFailedQuestion(question);
+
+      const totalMs = Math.max(1, Math.round(performance.now() - reqStartedPerf));
+      const errTimings = {
+        contextFetchMs,
+        modelCallMs: Math.max(0, totalMs - contextFetchMs),
+        parseMs: 0,
+        renderMs: 0,
+        totalMs,
+      };
+      recordClientSyncLog({
+        id: reqId,
+        timestamp: new Date().toISOString(),
+        source: 'client',
+        userRole: profile.role,
+        mode: 'error',
+        ok: false,
+        httpStatus: err instanceof SyncApiError ? err.httpStatus : undefined,
+        errorType: classified.type,
+        errorMessage: rawDetail.slice(0, 240),
+        timings: errTimings,
+      });
+      console.error(
+        formatSyncTimingLine(reqId, errTimings, {
+          mode: 'error',
+          ok: false,
+          errorType: classified.type,
+        }),
+        rawDetail.slice(0, 200),
+      );
     } finally {
       setSending(false);
     }
@@ -502,7 +620,8 @@ export function SyncDrawer({
 
   const handleResetChat = () => {
     setMessages([]);
-    setInlineError(null);
+    setChatError(null);
+    setLastFailedQuestion(null);
     setActiveSource(null);
     setStreamingMsgId(null);
     setActiveQuestion('');
@@ -701,6 +820,27 @@ export function SyncDrawer({
               </div>
             </div>
 
+            {/* Offline Notice (Sync is the only feature disabled while offline) */}
+            {!isOnline && (
+              <div
+                role="status"
+                data-testid="sync-offline-notice"
+                className="rounded-2xl bg-[#0A0A0A] text-white border border-[#FFC20E]/50 px-4 py-3 flex items-start gap-2.5"
+              >
+                <span className="w-7 h-7 rounded-full bg-[#FFC20E] text-[#0A0A0A] flex items-center justify-center shrink-0 mt-0.5">
+                  <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-white">
+                    Sync is paused while you&apos;re offline
+                  </p>
+                  <p className="text-[11px] text-white/75 mt-0.5 leading-relaxed">
+                    Sync needs an internet connection. Your saved SOPs, checklist, roster, ID card, and availability stay ready offline.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Quick-Action Chips */}
             <div
               aria-label="Quick questions for Sync"
@@ -711,7 +851,7 @@ export function SyncDrawer({
                 <button
                   key={chipText}
                   type="button"
-                  disabled={sending || isLimitReached}
+                  disabled={!isOnline || sending || isLimitReached}
                   onClick={() => void handleSend(chipText)}
                   className="min-h-[38px] px-3.5 py-2 rounded-full text-xs font-bold bg-white text-[#0A0A0A] border border-[#0A0A0A]/10 shadow-[0_1px_4px_rgba(10,10,10,0.04)] hover:bg-[#FFF4CC] hover:border-[#FFC20E] active:scale-[0.97] transition-all disabled:opacity-50 text-left"
                 >
@@ -776,6 +916,15 @@ export function SyncDrawer({
                         onToggleStep={handleToggleStep}
                         onSaveChecklist={handleSaveStepsBlock}
                         onOpenSource={setActiveSource}
+                        onNavigate={(tab) => {
+                          onClose();
+                          onNavigate(tab);
+                        }}
+                        onOpenPackingList={(templateId) => {
+                          openPackingSection({ templateId: templateId ?? null });
+                          onClose();
+                          onNavigate('rosters');
+                        }}
                         nowMs={nowMs}
                       />
                     )}
@@ -877,21 +1026,53 @@ export function SyncDrawer({
               />
             )}
 
-            {/* Kind Error Notice */}
-            {inlineError && (
+            {/* Friendly Failure-Specific Error Card with Retry */}
+            {chatError && (
               <div
-                role="status"
-                className="bg-[#FFF4CC] border border-[#FFC20E] rounded-2xl px-4 py-3 text-sm text-[#0A0A0A] flex items-start justify-between gap-3"
+                role="alert"
+                data-testid="sync-error-card"
+                data-error-type={chatError.type}
+                className="bg-[#FFF4CC] border border-[#FFC20E] rounded-2xl px-4 py-3.5 text-sm text-[#0A0A0A] space-y-2.5 shadow-[0_2px_10px_rgba(10,10,10,0.05)]"
               >
-                <span className="font-medium leading-relaxed">{inlineError}</span>
-                <button
-                  type="button"
-                  onClick={() => setInlineError(null)}
-                  aria-label="Dismiss error"
-                  className="text-xs font-bold underline shrink-0"
-                >
-                  Dismiss
-                </button>
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    className="w-4 h-4 text-[#0A0A0A] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-display text-sm font-extrabold text-[#0A0A0A]">
+                      {chatError.title}
+                    </p>
+                    <p className="text-xs font-medium text-[#0A0A0A]/85 leading-relaxed">
+                      {chatError.friendlyMessage}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  {chatError.retryable && lastFailedQuestion && (
+                    <button
+                      type="button"
+                      data-testid="sync-retry-btn"
+                      disabled={sending}
+                      onClick={() => void handleSend(lastFailedQuestion)}
+                      className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full bg-[#0A0A0A] text-white text-xs font-bold hover:bg-[#0A0A0A]/85 active:scale-[0.97] transition-all disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      Retry
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChatError(null);
+                      setLastFailedQuestion(null);
+                    }}
+                    aria-label="Dismiss error"
+                    className="min-h-[34px] px-3 rounded-full text-xs font-bold text-[#0A0A0A] hover:bg-[#0A0A0A]/8 transition-colors"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -916,18 +1097,20 @@ export function SyncDrawer({
                 type="text"
                 value={draft}
                 maxLength={MAX_SYNC_QUESTION_CHARS}
-                disabled={sending || isLimitReached}
+                disabled={!isOnline || sending || isLimitReached}
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder={
-                  isLimitReached
-                    ? "You've reached today's message limit"
-                    : 'Ask about setup steps, packing, rehearsal, or SOPs…'
+                  !isOnline
+                    ? 'Reconnect to ask Sync a question…'
+                    : isLimitReached
+                      ? "You've reached today's message limit"
+                      : 'Ask about setup steps, packing, rehearsal, or SOPs…'
                 }
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#FAFAF7] border border-[#0A0A0A]/12 text-sm text-[#0A0A0A] placeholder:text-[#5C5C5C]/70 focus:outline-none focus:border-[#0A0A0A] focus:ring-2 focus:ring-[#FFC20E]/50 disabled:opacity-60"
               />
               <button
                 type="submit"
-                disabled={sending || isLimitReached || !draft.trim()}
+                disabled={!isOnline || sending || isLimitReached || !draft.trim()}
                 aria-label="Send message to Sync"
                 className="min-h-[46px] min-w-[46px] px-4 rounded-full bg-[#FFC20E] text-[#0A0A0A] font-bold hover:bg-[#E8AE00] active:scale-[0.96] transition-all inline-flex items-center justify-center disabled:opacity-45 disabled:pointer-events-none"
               >

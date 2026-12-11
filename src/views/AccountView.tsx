@@ -7,18 +7,28 @@ import {
   BellOff,
   Briefcase,
   Cake,
+  Check,
   Compass,
+  Download,
   GraduationCap,
   Home,
   Layers,
   Lock,
   LogOut,
+  PlusSquare,
+  Send,
   Settings,
+  Share,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
 import { MemberIdCard } from '../components/MemberIdCard';
 import { MemberTagPicker } from '../components/MemberTagPicker';
+import { AttendanceHistoryCard } from '../components/operations/AttendanceHistoryCard';
+import { ShoutOutsCarousel } from '../components/shoutouts/ShoutOutsCarousel';
+import { MemberTrainingCard } from '../components/training/MemberTrainingCard';
 import { Button, Card, Chip } from '../components/ui';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   ACADEMIC_DEPARTMENT_SUGGESTIONS,
   HOBBY_SUGGESTIONS,
@@ -52,13 +62,29 @@ export function AccountView({ onNavigate }: AccountViewProps) {
     units,
     mutedNotificationCategories,
     browserPushEnabled,
+    fcmDeviceTokenCount,
     toggleNotificationCategoryMute,
     requestBrowserPushPermission,
+    sendTestPushNotification,
     saveMemberDetails,
     updateOwnPhoto,
     signOutUser,
     openTour,
   } = useAuth();
+
+  const {
+    isIos,
+    isStandalone,
+    installing,
+    iosModalOpen,
+    closeInstallInstructions,
+    triggerInstall,
+  } = usePWAInstall({
+    uid: profile?.uid,
+    isAuthenticated: Boolean(profile),
+    onboardingComplete: Boolean(profile?.onboardingComplete),
+  });
+  const [sendingTestPush, setSendingTestPush] = useState(false);
 
   const [displayName, setDisplayName] = useState('');
   const [phone, setPhone] = useState('');
@@ -177,7 +203,7 @@ export function AccountView({ onNavigate }: AccountViewProps) {
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-      className="space-y-6 max-w-3xl"
+      className="space-y-7 w-full"
     >
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
@@ -203,33 +229,39 @@ export function AccountView({ onNavigate }: AccountViewProps) {
         </Button>
       </div>
 
-      {/* My ID Card — Portrait Member Credential with QR verification & PNG/PDF/Gallery export */}
-      <Card padding="md" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base font-extrabold text-[#0A0A0A]">My ID card</h3>
-            <p className="text-xs text-[#5C5C5C] mt-0.5">
-              Tap the camera icon on your portrait to update your photo, or download for check-in.
-            </p>
-          </div>
-        </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
+        {/* LEFT COLUMN: Member Credential, Attendance, Privacy, Quick Navigation & Install */}
+        <div className="lg:col-span-5 xl:col-span-4 space-y-6">
+          {/* My ID Card — Portrait Member Credential with QR verification & PNG/PDF/Gallery export */}
+          <Card padding="md" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-[#0A0A0A]">My ID card</h3>
+                <p className="text-xs text-[#5C5C5C] mt-0.5">
+                  Tap the camera icon on your portrait to update your photo, or download for check-in.
+                </p>
+              </div>
+            </div>
 
-        <MemberIdCard
-          uid={profile.uid}
-          displayName={profile.displayName}
-          photoURL={profile.photoURL}
-          memberCode={profile.memberCode}
-          unitId={profile.unitId}
-          unitName={getUnitName(profile.unitId, units)}
-          role={profile.role}
-          unitConfirmed={profile.unitConfirmed}
-          onChangePhoto={updateOwnPhoto}
-          showDownload
-        />
-      </Card>
+            <MemberIdCard
+              uid={profile.uid}
+              displayName={profile.displayName}
+              photoURL={profile.photoURL}
+              memberCode={profile.memberCode}
+              unitId={profile.unitId}
+              unitName={getUnitName(profile.unitId, units)}
+              role={profile.role}
+              unitConfirmed={profile.unitConfirmed}
+              onChangePhoto={updateOwnPhoto}
+              showDownload
+            />
+          </Card>
 
-      {/* Role & Privacy Note */}
-      <Card padding="md" className="space-y-3">
+          {/* Personal Attendance History (Own records only) */}
+          <AttendanceHistoryCard scope="self" compact />
+
+          {/* Role & Privacy Note */}
+          <Card padding="md" className="space-y-3">
         <div className="flex items-start gap-3">
           <span className="w-8 h-8 rounded-full bg-[#FFC20E] text-[#0A0A0A] flex items-center justify-center shrink-0">
             <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -316,36 +348,157 @@ export function AccountView({ onNavigate }: AccountViewProps) {
         </div>
       </Card>
 
-      {/* Notification Preferences (Mute toggles per category + Optional Browser Push) */}
-      <Card padding="md" className="space-y-4" data-testid="notification-preferences-card">
+      {/* Install Synergy Hub App Card (Always Re-Accessible from Profile) */}
+      <Card padding="md" className="space-y-3" data-testid="profile-install-app-card">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-full bg-[#0A0A0A] text-[#FFC20E] flex items-center justify-center shrink-0">
+              <Smartphone className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-base font-extrabold text-[#0A0A0A]">Install app</h3>
+              <p className="text-xs text-[#5C5C5C] mt-0.5">
+                {isStandalone
+                  ? 'Synergy Hub is installed on your home screen.'
+                  : isIos
+                    ? 'On iPhone, tap Share, then Add to Home Screen for instant access.'
+                    : 'Install Synergy Hub on your phone for instant launch, offline SOPs, and service reminders.'}
+              </p>
+            </div>
+          </div>
+
+          {isStandalone ? (
+            <Chip
+              tone="success"
+              icon={<Check className="w-3.5 h-3.5" aria-hidden="true" />}
+            >
+              Installed
+            </Chip>
+          ) : (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="profile-install-app-btn"
+              loading={installing}
+              loadingLabel="Installing..."
+              onClick={() => void triggerInstall()}
+              leftIcon={<Download className="w-4 h-4" aria-hidden="true" />}
+            >
+              Install app
+            </Button>
+          )}
+        </div>
+
+        {iosModalOpen && !isStandalone && (
+          <div
+            data-testid="profile-install-instructions"
+            className="rounded-xl bg-[#FAFAF7] border border-[#0A0A0A]/10 p-3.5 text-xs text-[#0A0A0A] space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-extrabold">
+                {isIos ? 'Install on iPhone or iPad' : 'Add Synergy Hub to your Home Screen'}
+              </p>
+              <button
+                type="button"
+                onClick={closeInstallInstructions}
+                className="text-[11px] font-bold text-[#5C5C5C] hover:text-[#0A0A0A]"
+              >
+                Close
+              </button>
+            </div>
+            {isIos ? (
+              <p className="text-[#5C5C5C] leading-relaxed flex flex-wrap items-center gap-1.5">
+                <span>1. Tap</span>
+                <span className="inline-flex items-center gap-1 font-bold text-[#0A0A0A]">
+                  <Share className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Share</span>
+                </span>
+                <span>in Safari, then tap</span>
+                <span className="inline-flex items-center gap-1 font-bold text-[#0A0A0A]">
+                  <PlusSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add to Home Screen</span>
+                </span>
+                <span>.</span>
+              </p>
+            ) : (
+              <p className="text-[#5C5C5C] leading-relaxed">
+                Open your browser menu (three dots) and choose{' '}
+                <strong className="text-[#0A0A0A]">Install app</strong> or{' '}
+                <strong className="text-[#0A0A0A]">Add to Home screen</strong>.
+              </p>
+            )}
+          </div>
+        )}
+      </Card>
+        </div>
+
+        {/* RIGHT COLUMN: Training, Shout-Outs, Notification Preferences & Personal Details */}
+        <div className="lg:col-span-7 xl:col-span-8 space-y-6">
+          {/* Skills & Training Tracker (Unit-themed progress bars + Sign-off request) */}
+          <MemberTrainingCard />
+
+          {/* Shout-Outs Received */}
+          <ShoutOutsCarousel mode="profile" recipientUserId={profile.uid} />
+
+          {/* Notification Preferences (Mute toggles per category + Push Alerts + Test Push) */}
+          <Card padding="md" className="space-y-4" data-testid="notification-preferences-card">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-extrabold text-[#0A0A0A]">
               Notification preferences
             </h3>
             <p className="text-xs text-[#5C5C5C] mt-0.5">
-              Mute any alert type at any time. Muted categories stay quiet in your bell icon.
+              Mute any alert type at any time. Muted categories stay quiet on both your device and bell icon.
+              {fcmDeviceTokenCount > 0 && (
+                <span className="ml-1 font-semibold text-[#0A0A0A]">
+                  ({fcmDeviceTokenCount} {fcmDeviceTokenCount === 1 ? 'device' : 'devices'} connected)
+                </span>
+              )}
             </p>
           </div>
-          {browserPushEnabled ? (
-            <Chip
-              tone="success"
-              icon={<Bell className="w-3.5 h-3.5" aria-hidden="true" />}
-            >
-              Browser alerts on
-            </Chip>
-          ) : (
-            <Button
-              type="button"
-              variant="outlined"
-              size="sm"
-              data-testid="enable-browser-push-btn"
-              onClick={() => void requestBrowserPushPermission()}
-              leftIcon={<Bell className="w-3.5 h-3.5" aria-hidden="true" />}
-            >
-              Enable browser alerts
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {browserPushEnabled ? (
+              <>
+                <Chip
+                  tone="success"
+                  icon={<Bell className="w-3.5 h-3.5" aria-hidden="true" />}
+                >
+                  Push alerts on
+                </Chip>
+                <Button
+                  type="button"
+                  variant="outlined"
+                  size="sm"
+                  data-testid="send-test-push-btn"
+                  loading={sendingTestPush}
+                  loadingLabel="Sending..."
+                  onClick={async () => {
+                    setSendingTestPush(true);
+                    try {
+                      await sendTestPushNotification();
+                    } finally {
+                      setSendingTestPush(false);
+                    }
+                  }}
+                  leftIcon={<Send className="w-3.5 h-3.5" aria-hidden="true" />}
+                >
+                  Test alert
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="outlined"
+                size="sm"
+                data-testid="enable-browser-push-btn"
+                onClick={() => void requestBrowserPushPermission()}
+                leftIcon={<Bell className="w-3.5 h-3.5" aria-hidden="true" />}
+              >
+                Enable push alerts
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="divide-y divide-[#0A0A0A]/[0.06] rounded-2xl border border-[#0A0A0A]/[0.06] overflow-hidden">
@@ -818,6 +971,8 @@ export function AccountView({ onNavigate }: AccountViewProps) {
           </div>
         </form>
       </Card>
+        </div>
+      </div>
     </motion.div>
   );
 }

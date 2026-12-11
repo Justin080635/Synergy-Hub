@@ -1,4 +1,5 @@
 import React, { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 
@@ -15,6 +16,7 @@ export interface BottomSheetProps {
 
 /**
  * Glassmorphic Bottom Sheet on mobile + Glassmorphic centered Modal on desktop.
+ * Rendered in a document.body portal so parent stacking contexts never let mobile nav overlap it.
  */
 export function BottomSheet({
   open,
@@ -35,7 +37,7 @@ export function BottomSheet({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  return (
+  const content = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -49,7 +51,7 @@ export function BottomSheet({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 bg-[#0A0A0A]/40 backdrop-blur-[3px] flex items-end sm:items-center justify-center sm:p-4"
+          className="fixed inset-0 z-[70] bg-[#0A0A0A]/45 backdrop-blur-[3px] flex items-end sm:items-center justify-center sm:p-4"
         >
           <motion.div
             initial={{ y: 36, opacity: 0.9, scale: 0.98 }}
@@ -58,7 +60,7 @@ export function BottomSheet({
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             className={`w-full ${
               size === 'lg' ? 'sm:max-w-xl' : 'sm:max-w-md'
-            } max-h-[88vh] flex flex-col glass-surface rounded-t-[24px] sm:rounded-2xl p-6 pb-8 sm:pb-6 gap-5 relative overflow-hidden`}
+            } max-h-[90vh] flex flex-col glass-surface rounded-t-[24px] sm:rounded-2xl p-5 sm:p-6 pb-8 sm:pb-6 gap-4 sm:gap-5 relative overflow-hidden`}
           >
             {/* Subtle yellow orb inside frosted sheet so glass stays vibrant */}
             <div
@@ -67,7 +69,7 @@ export function BottomSheet({
             />
 
             {/* Mobile sheet handle */}
-            <div className="sm:hidden flex justify-center -mt-2 -mb-2 shrink-0" aria-hidden="true">
+            <div className="sm:hidden flex justify-center -mt-1 -mb-1 shrink-0" aria-hidden="true">
               <span className="w-10 h-1 rounded-full bg-[#0A0A0A]/20" />
             </div>
 
@@ -101,7 +103,7 @@ export function BottomSheet({
               </button>
             </div>
 
-            <div className="relative z-10 flex-1 min-h-0 overflow-y-auto pr-0.5">
+            <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-0.5">
               {children}
             </div>
 
@@ -115,4 +117,7 @@ export function BottomSheet({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 }
